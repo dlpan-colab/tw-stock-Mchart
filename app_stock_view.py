@@ -1,7 +1,7 @@
 """
 app_stock_view.py - 主頁籤 2「📈 個股」介面渲染模組
 (自 app.py 依邏輯職責拆分，維持上下雙複合選單、共用主圖與五大子頁籤互動機制，並整合四鍵同列與獨立代號輸入框)
-版本: 202611291515
+版本: 202611291530
 """
 
 import re
@@ -36,7 +36,7 @@ from ftch_vix import (
 )
 
 MODULE_NAME = "app_stock_view"
-MODULE_VERSION = "202611291515"
+MODULE_VERSION = "202611291530"
 
 
 def _on_direct_code_input_change():
@@ -69,9 +69,9 @@ def render_stock_tab(
 ):
     """
     【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
-    1. 修改目的：於「🌍 環境指標」次頁籤之 VIX 10 項 Check Box 下方新增 `☑️ 氣候變化指示（台北）` Check Box（❄️變冷 / ☀️回暖 / 🌧️下雨 / 🌤️雨停），
-       並將對齊主圖交易日之台北氣象資料傳入 `get_env_vix_tab_html` 繪製底部 Emoji 標記與資訊條。
-    2. 防呆防錯原因：勾選狀態存於 `st.session_state["env_weather_taipei_cb"]` 跨標的保持不重置；未勾選時不觸發 Open-Meteo 請求與繪圖。
+    1. 修改目的：將「🌍 環境指標」次頁籤之「選擇顯示之全球 VIX 風險（波動率）指數...」標題、10 項 VIX Check Box
+       及「氣候變化指示（台北）」Check Box 文字大小全部統一為 `12px`（與資訊條 `全球VIX風險指數` 完全一致）。
+    2. 防呆防錯原因：透過 `.env-vix-cb-wrap` 容器錨點精準限定樣式範圍，不干擾其他頁籤元件；勾選狀態與資料抓取邏輯完整保留。
     """
     auth_st = cloud_sync.get_auth_status()
     status_icon = "🟡" if auth_st == 2 else ("🔵" if auth_st == 1 else "⚪")
@@ -410,38 +410,55 @@ def render_stock_tab(
             )
             components.html(env_html, height=env_h + 125, scrolling=False)
 
+            # 【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
+            # 1. 修改目的：將「選擇顯示之全球 VIX 風險（波動率）指數...」標題、10 項 VIX Check Box
+            #    及「氣候變化指示（台北）」Check Box 文字大小統一為 `12px`（與資訊條 `全球VIX風險指數` 完全一致）。
+            # 2. 防呆防錯原因：使用容器錨點 `.env-vix-cb-wrap` 限定作用範圍，避免影響頁面其他控制項。
             st.markdown(
-                "<div style='font-size:13px; font-weight:700; color:#1e293b; margin:4px 0 4px 0;'>"
-                "☑️ 選擇顯示之全球 VIX 風險（波動率）指數（僅勾選項目顯示折線圖）：</div>",
+                """
+                <style>
+                div[data-testid="stVerticalBlock"]:has(.env-vix-cb-wrap) div[data-testid="stCheckbox"] label,
+                div[data-testid="stVerticalBlock"]:has(.env-vix-cb-wrap) div[data-testid="stCheckbox"] label p,
+                div[data-testid="stVerticalBlock"]:has(.env-vix-cb-wrap) div[data-testid="stCheckbox"] span {
+                    font-size: 12px !important;
+                    line-height: 1.4 !important;
+                }
+                </style>
+                """,
                 unsafe_allow_html=True,
             )
 
-            # 副圖下方配置 10 個 Check Box（每列 5 個，共 2 列）
-            row1_items = VIX_ITEMS_META[:5]
-            row2_items = VIX_ITEMS_META[5:10]
-            for row_group in (row1_items, row2_items):
-                cols_cb = st.columns(5)
-                for col_box, item_meta in zip(cols_cb, row_group):
-                    with col_box:
-                        is_sup = bool(item_meta.get("supported", False))
-                        cb_lbl = (
-                            f"{item_meta['label']} ({item_meta['code']})"
-                            if is_sup
-                            else f"{item_meta['label']} ({item_meta['code']} 無免費源)"
-                        )
-                        st.checkbox(
-                            cb_lbl,
-                            key=f"env_vix_cb_{item_meta['key']}",
-                            disabled=(not is_sup),
-                        )
+            with st.container():
+                st.markdown("<div class='env-vix-cb-wrap'></div>", unsafe_allow_html=True)
+                st.markdown(
+                    "<div style='font-size:12px; font-weight:700; color:#1e293b; margin:4px 0 4px 0;'>"
+                    "☑️ 選擇顯示之全球 VIX 風險（波動率）指數（僅勾選項目顯示折線圖）：</div>",
+                    unsafe_allow_html=True,
+                )
 
-            # 【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
-            # 1. 修改目的：在 VIX Check Box 下方新增「☑️ 氣候變化指示（台北）」Check Box，控制圖表底部 Emoji 氣候變化標記顯示。
-            # 2. 防呆防錯原因：獨立 `key="env_weather_taipei_cb"` 跨標的保持勾選狀態。
-            st.checkbox(
-                "氣候變化指示（台北：❄️變冷 / ☀️回暖 / 🌧️下雨 / 🌤️雨停）",
-                key="env_weather_taipei_cb",
-            )
+                # 副圖下方配置 10 個 Check Box（每列 5 個，共 2 列）
+                row1_items = VIX_ITEMS_META[:5]
+                row2_items = VIX_ITEMS_META[5:10]
+                for row_group in (row1_items, row2_items):
+                    cols_cb = st.columns(5)
+                    for col_box, item_meta in zip(cols_cb, row_group):
+                        with col_box:
+                            is_sup = bool(item_meta.get("supported", False))
+                            cb_lbl = (
+                                f"{item_meta['label']} ({item_meta['code']})"
+                                if is_sup
+                                else f"{item_meta['label']} ({item_meta['code']} 無免費源)"
+                            )
+                            st.checkbox(
+                                cb_lbl,
+                                key=f"env_vix_cb_{item_meta['key']}",
+                                disabled=(not is_sup),
+                            )
+
+                st.checkbox(
+                    "氣候變化指示（台北：❄️變冷 / ☀️回暖 / 🌧️下雨 / 🌤️雨停）",
+                    key="env_weather_taipei_cb",
+                )
 
             with st.expander("🔗 各風險指數與氣象官方／公開資料源網址一覽", expanded=False):
                 src_lines = []
