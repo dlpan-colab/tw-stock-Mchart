@@ -1,14 +1,14 @@
 """
 frontend.py - 前端 HTML/CSS 渲染模組（主圖、指標、環境指標、籌碼與分點總入口）
 (依邏輯職責拆分為 frnt_broker.py 與本主圖/指標/環境指標/籌碼渲染總入口，維持 100% 向後相容匯出)
-版本: 202611291245
+版本: 202611291510
 """
 
 import json
 import pandas as pd
 
 MODULE_NAME = "frontend"
-MODULE_VERSION = "202611291245"
+MODULE_VERSION = "202611291510"
 
 from frnt_broker import (
     COMMON_CSS,
@@ -21,7 +21,7 @@ from frnt_broker import (
 )
 
 
-def get_legend_html(version_tag: str = "202611291245") -> str:
+def get_legend_html(version_tag: str = "202611291510") -> str:
     """
     【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
     1. 修改目的：依需求縮減頂部圖例區塊，僅保留 `📌 圖例說明： ▲ 周轉≥10% ｜ ▼ 周轉≥20%` 單行顯示，
@@ -236,13 +236,13 @@ def get_tech_tab_html(fig_btm, df: pd.DataFrame, chart_id: str, tech_height: int
             )
 
 
-def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env_height: int = 340, initial_disp_days: int = 20, initial_end_idx: int = None) -> str:
+def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env_height: int = 340, initial_disp_days: int = 20, initial_end_idx: int = None, weather_payload: dict = None) -> str:
     """
     【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
-    1. 修改目的：將波動度較高之「費半（`sox_vix` / `VXSMH`）」與「石油（`oil_vix` / `^OVX`）」指定使用右側隱藏次座標軸（`yaxis2`，不顯示刻度與格線），
-       其餘波動率指數（道瓊、納斯達克、S&P、日經、黃金，最大值皆在 50 以下）使用左側主座標軸（`yaxis`）。
-    2. 防呆防錯原因：`calcYBounds(r0, r1)` 分別獨立計算主座標（`y1`）與次座標（`y2`）在可視 X 軸區間內有勾選折線之極值並同步更新雙軸範圍，
-       避免高波動指數壓扁其餘曲線，同時維持左側主座標乾淨刻度。
+    1. 修改目的：新增 `weather_payload` 參數支援「☑️ 氣候變化指示（台北）」；勾選時於副圖底部 `[0.0, 0.14]` 緊緻帶狀區（`yaxis3`）繪製氣候變化 Emoji 標記
+       （❄️變冷、☀️回暖、🌧️下雨、🌤️雨停），並於頂／底資訊條同步顯示當日均溫、雨量與狀態；VIX 主軸領域調整為 `[0.16, 1.0]`。
+    2. 防呆防錯原因：未勾選氣候變化指示（`weather_payload` 為空或 `enabled=False`）時，VIX 主軸領域維持 `[0.0, 1.0]` 不留白；
+       費半（`VXSMH`）與石油（`^OVX`）右側隱藏次座標軸（`yaxis2`）及雙軸動態縮放完整保留。
     """
     n_pts = len(df)
     end_idx = n_pts - 1 if initial_end_idx is None else initial_end_idx
@@ -257,6 +257,7 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
             month_ticks_text.append(d.strftime('%m月'))
 
     series_list = (vix_payload or {}).get("series") or []
+    w_obj = weather_payload if isinstance(weather_payload, dict) else {"enabled": False, "items": []}
 
     tpl = COMMON_CSS + """
     <div class="frame-root" id="__CID___env_root">
@@ -266,7 +267,9 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
     </div>
     <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
     <script>(function(){__HELPERS__
-        var dates=__DATES__,seriesList=__SERIES_JSON__,tickVals=__TICK_VALS__,tickTexts=__TICK_TEXTS__;
+        var dates=__DATES__,seriesList=__SERIES_JSON__,weatherObj=__WEATHER_JSON__,tickVals=__TICK_VALS__,tickTexts=__TICK_TEXTS__;
+        var weatherEnabled=Boolean(weatherObj&&weatherObj.enabled);
+        var weatherItems=(weatherObj&&Array.isArray(weatherObj.items))?weatherObj.items:[];
         var totalPoints=dates.length,initEnd=__INIT_END__,targetDays=Number(__DISP_DAYS__)||20;
         var currentR0=Math.max(0,initEnd-targetDays+1)-0.5,currentR1=initEnd+0.5,isUpdating=false;
         var rootEl=document.getElementById('__CID___env_root'),elEnv=document.getElementById('__CID___env');
@@ -308,6 +311,15 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
                     parts.push('<span style="color:'+s.color+';font-weight:bold;">■ '+s.label+'('+s.code+'):'+valTxt+'</span>');
                 }
             }
+            if(weatherEnabled&&idx<weatherItems.length){
+                var wi=weatherItems[idx];
+                if(wi&&wi.t_mean!==null&&wi.t_mean!==undefined){
+                    var rainTxt=(wi.rain!==null&&wi.rain!==undefined&&Number(wi.rain)>0)?(' 雨:'+Number(wi.rain).toFixed(1)+'mm'):'';
+                    parts.push('<span class="tag-lbl"><b>氣候(台北):</b></span><span style="color:#0f172a;font-weight:600;">'+Number(wi.t_mean).toFixed(1)+'°C '+wi.status_text+rainTxt+'</span>');
+                }else{
+                    parts.push('<span class="tag-lbl"><b>氣候(台北):</b></span><span style="color:#64748b;">無資料</span>');
+                }
+            }
             var htmlStr=parts.join(' ｜ ');
             if(infoEnv)infoEnv.innerHTML=htmlStr;
             if(infoEnvBtm)infoEnvBtm.innerHTML=htmlStr;
@@ -327,7 +339,49 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
                 hoverinfo:'none'
             });
         }
+        if(weatherEnabled&&weatherItems.length>0){
+            var wY=[],wTxt=[];
+            for(var j=0;j<dates.length;j++){
+                var it=(j<weatherItems.length)?weatherItems[j]:null;
+                var ic=(it&&it.icon)?String(it.icon):'';
+                wY.push(ic?0.5:null);
+                wTxt.push(ic);
+            }
+            traces.push({
+                type:'scatter',
+                mode:'text',
+                x:dates,
+                y:wY,
+                yaxis:'y3',
+                text:wTxt,
+                textposition:'middle center',
+                textfont:{size:13},
+                name:'台北氣候變化',
+                hoverinfo:'none'
+            });
+        }
         var yb0=calcYBounds(currentR0,currentR1);
+        var vixDomain=weatherEnabled?[0.16,1.0]:[0.0,1.0];
+        var shapesList=[
+            {type:'line',xref:'paper',x0:0,x1:1,yref:'y',y0:20,y1:20,line:{color:'rgba(148,163,184,0.55)',width:1,dash:'dot'}},
+            {type:'line',xref:'paper',x0:0,x1:1,yref:'y',y0:30,y1:30,line:{color:'rgba(239,68,68,0.50)',width:1,dash:'dot'}}
+        ];
+        var annList=[
+            {x:0.008,y:0.98,xref:'paper',yref:'y domain',xanchor:'left',yanchor:'top',
+             text:'<b>全球 VIX 風險（波動率）指數</b>',
+             font:{size:11,color:'#1e293b'},bgcolor:'rgba(255,255,255,0.85)',borderpad:2,showarrow:false}
+        ];
+        if(weatherEnabled){
+            shapesList.push({
+                type:'rect',xref:'paper',x0:0,x1:1,yref:'paper',y0:0.0,y1:0.135,
+                fillcolor:'rgba(241,245,249,0.75)',line:{color:'rgba(203,213,225,0.8)',width:1}
+            });
+            annList.push({
+                x:0.008,y:0.125,xref:'paper',yref:'paper',xanchor:'left',yanchor:'top',
+                text:'<b>台北氣候變化</b>',
+                font:{size:10,color:'#475569'},bgcolor:'rgba(255,255,255,0.75)',borderpad:1,showarrow:false
+            });
+        }
         var layout={
             font:{size:12},
             template:'plotly_white',
@@ -348,6 +402,7 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
             },
             yaxis:{
                 title:{text:''},
+                domain:vixDomain,
                 range:yb0.y1,
                 fixedrange:true,
                 showspikes:false,
@@ -364,15 +419,18 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
                 zeroline:false,
                 showspikes:false
             },
-            shapes:[
-                {type:'line',xref:'paper',x0:0,x1:1,yref:'y',y0:20,y1:20,line:{color:'rgba(148,163,184,0.55)',width:1,dash:'dot'}},
-                {type:'line',xref:'paper',x0:0,x1:1,yref:'y',y0:30,y1:30,line:{color:'rgba(239,68,68,0.50)',width:1,dash:'dot'}}
-            ],
-            annotations:[
-                {x:0.008,y:0.98,xref:'paper',yref:'y domain',xanchor:'left',yanchor:'top',
-                 text:'<b>全球 VIX 風險（波動率）指數</b>',
-                 font:{size:11,color:'#1e293b'},bgcolor:'rgba(255,255,255,0.85)',borderpad:2,showarrow:false}
-            ]
+            yaxis3:{
+                title:{text:''},
+                domain:[0.0,0.135],
+                range:[0,1],
+                fixedrange:true,
+                showticklabels:false,
+                showgrid:false,
+                zeroline:false,
+                showspikes:false
+            },
+            shapes:shapesList,
+            annotations:annList
         };
         Plotly.newPlot(elEnv,traces,layout,PLOTLY_LOCKED_CFG).then(function(){
             renderInfo(initEnd);
@@ -445,6 +503,7 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
             .replace("__ENV_H__", str(env_height))
             .replace("__DATES__", json.dumps(dates_list))
             .replace("__SERIES_JSON__", json.dumps(series_list, ensure_ascii=False))
+            .replace("__WEATHER_JSON__", json.dumps(w_obj, ensure_ascii=False))
             .replace("__TICK_VALS__", json.dumps(month_ticks_vals))
             .replace("__TICK_TEXTS__", json.dumps(month_ticks_text))
             .replace("__DISP_DAYS__", str(initial_disp_days))
