@@ -1,5 +1,5 @@
 """
-ftch_tdcc_dash.py - 集保大戶股權分散表與操作儀錶板報價擷取模組
+ftch_tdcc_dash.py - 集保大戶股權分散表與操作儀錶板報價擷取模組 
 (自 data_fetcher.py 依邏輯職責拆分，維持既有集保 qryStock 動態 Token 多週查詢與 id=1-5 開放資料批次更新機制)
 版本: 202611242207
 """
