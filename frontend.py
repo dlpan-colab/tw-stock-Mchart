@@ -1,14 +1,14 @@
 """
 frontend.py - 前端 HTML/CSS 渲染模組（主圖、指標、環境指標、籌碼與分點總入口）
 (依邏輯職責拆分為 frnt_broker.py 與本主圖/指標/環境指標/籌碼渲染總入口，維持 100% 向後相容匯出)
-版本: 202611291510
+版本: 202611291525
 """
 
 import json
 import pandas as pd
 
 MODULE_NAME = "frontend"
-MODULE_VERSION = "202611291510"
+MODULE_VERSION = "202611291525"
 
 from frnt_broker import (
     COMMON_CSS,
@@ -21,7 +21,7 @@ from frnt_broker import (
 )
 
 
-def get_legend_html(version_tag: str = "202611291510") -> str:
+def get_legend_html(version_tag: str = "202611291525") -> str:
     """
     【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
     1. 修改目的：依需求縮減頂部圖例區塊，僅保留 `📌 圖例說明： ▲ 周轉≥10% ｜ ▼ 周轉≥20%` 單行顯示，
@@ -239,10 +239,10 @@ def get_tech_tab_html(fig_btm, df: pd.DataFrame, chart_id: str, tech_height: int
 def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env_height: int = 340, initial_disp_days: int = 20, initial_end_idx: int = None, weather_payload: dict = None) -> str:
     """
     【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
-    1. 修改目的：新增 `weather_payload` 參數支援「☑️ 氣候變化指示（台北）」；勾選時於副圖底部 `[0.0, 0.14]` 緊緻帶狀區（`yaxis3`）繪製氣候變化 Emoji 標記
-       （❄️變冷、☀️回暖、🌧️下雨、🌤️雨停），並於頂／底資訊條同步顯示當日均溫、雨量與狀態；VIX 主軸領域調整為 `[0.16, 1.0]`。
-    2. 防呆防錯原因：未勾選氣候變化指示（`weather_payload` 為空或 `enabled=False`）時，VIX 主軸領域維持 `[0.0, 1.0]` 不留白；
-       費半（`VXSMH`）與石油（`^OVX`）右側隱藏次座標軸（`yaxis2`）及雙軸動態縮放完整保留。
+    1. 修改目的：將「台北氣候變化」帶狀區移至 X 軸日期文字（如 `11月`）正下方（`yref='paper', y0=-0.185, y1=-0.068`），
+       加深氣候 Emoji 顏色與底色（`color:'#0f172a'`、`cliponaxis:false`、底色 `rgba(226,232,240,0.92)`），並將副圖名稱
+       `全球 VIX 風險（波動率）指數` 與 `台北氣候變化` 字體統一設為 `12px`（與資訊條 `全球VIX風險指數` 完全一致）。
+    2. 防呆防錯原因：設定 `cliponaxis:false` 避免負 `paper` 區間的氣候 Emoji 被軸框裁切，且雙軸（`yaxis` 與 `yaxis2`）動態縮放完整保留。
     """
     n_pts = len(df)
     end_idx = n_pts - 1 if initial_end_idx is None else initial_end_idx
@@ -344,7 +344,7 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
             for(var j=0;j<dates.length;j++){
                 var it=(j<weatherItems.length)?weatherItems[j]:null;
                 var ic=(it&&it.icon)?String(it.icon):'';
-                wY.push(ic?0.5:null);
+                wY.push(ic?-0.125:null);
                 wTxt.push(ic);
             }
             traces.push({
@@ -355,13 +355,14 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
                 yaxis:'y3',
                 text:wTxt,
                 textposition:'middle center',
-                textfont:{size:13},
+                textfont:{size:13,color:'#0f172a'},
+                cliponaxis:false,
                 name:'台北氣候變化',
                 hoverinfo:'none'
             });
         }
         var yb0=calcYBounds(currentR0,currentR1);
-        var vixDomain=weatherEnabled?[0.16,1.0]:[0.0,1.0];
+        var btmMargin=weatherEnabled?58:28;
         var shapesList=[
             {type:'line',xref:'paper',x0:0,x1:1,yref:'y',y0:20,y1:20,line:{color:'rgba(148,163,184,0.55)',width:1,dash:'dot'}},
             {type:'line',xref:'paper',x0:0,x1:1,yref:'y',y0:30,y1:30,line:{color:'rgba(239,68,68,0.50)',width:1,dash:'dot'}}
@@ -369,17 +370,17 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
         var annList=[
             {x:0.008,y:0.98,xref:'paper',yref:'y domain',xanchor:'left',yanchor:'top',
              text:'<b>全球 VIX 風險（波動率）指數</b>',
-             font:{size:11,color:'#1e293b'},bgcolor:'rgba(255,255,255,0.85)',borderpad:2,showarrow:false}
+             font:{size:12,color:'#1e293b'},bgcolor:'rgba(255,255,255,0.88)',borderpad:2,showarrow:false}
         ];
         if(weatherEnabled){
             shapesList.push({
-                type:'rect',xref:'paper',x0:0,x1:1,yref:'paper',y0:0.0,y1:0.135,
-                fillcolor:'rgba(241,245,249,0.75)',line:{color:'rgba(203,213,225,0.8)',width:1}
+                type:'rect',xref:'paper',x0:0,x1:1,yref:'paper',y0:-0.185,y1:-0.068,
+                fillcolor:'rgba(226,232,240,0.92)',line:{color:'rgba(148,163,184,0.95)',width:1}
             });
             annList.push({
-                x:0.008,y:0.125,xref:'paper',yref:'paper',xanchor:'left',yanchor:'top',
+                x:-0.008,y:-0.126,xref:'paper',yref:'paper',xanchor:'right',yanchor:'middle',
                 text:'<b>台北氣候變化</b>',
-                font:{size:10,color:'#475569'},bgcolor:'rgba(255,255,255,0.75)',borderpad:1,showarrow:false
+                font:{size:12,color:'#0f172a'},bgcolor:'rgba(255,255,255,0.92)',borderpad:1,showarrow:false
             });
         }
         var layout={
@@ -388,8 +389,8 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
             hovermode:false,
             dragmode:'pan',
             showlegend:false,
-            height:Number(__ENV_H__)||340,
-            margin:{l:60,r:15,t:12,b:28,autoexpand:false},
+            height:Number(__ENV_H__)||350,
+            margin:{l:84,r:15,t:12,b:btmMargin,autoexpand:false},
             xaxis:{
                 type:'category',
                 range:[currentR0,currentR1],
@@ -402,7 +403,7 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
             },
             yaxis:{
                 title:{text:''},
-                domain:vixDomain,
+                domain:[0.0,1.0],
                 range:yb0.y1,
                 fixedrange:true,
                 showspikes:false,
@@ -421,7 +422,7 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
             },
             yaxis3:{
                 title:{text:''},
-                domain:[0.0,0.135],
+                domain:[0.0,1.0],
                 range:[0,1],
                 fixedrange:true,
                 showticklabels:false,
@@ -465,7 +466,7 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
                         renderInfo(msg.idx);
                         var xa=elEnv._fullLayout?elEnv._fullLayout.xaxis:null;
                         if(xa&&typeof xa.c2p==='function'){
-                            lineEnv.style.left=(xa.c2p(msg.idx)+(xa._offset||60))+'px';
+                            lineEnv.style.left=(xa.c2p(msg.idx)+(xa._offset||84))+'px';
                             lineEnv.style.display='block';
                         }
                     }else{
@@ -478,7 +479,7 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
                 if(cx===undefined)return;
                 var rect=elEnv.getBoundingClientRect(),relX=cx-rect.left,xa=elEnv._fullLayout?elEnv._fullLayout.xaxis:null;
                 if(!xa||typeof xa.p2c!=='function')return;
-                var pL=xa._offset??60,pLen=xa._length??(rect.width-pL-15);
+                var pL=xa._offset??84,pLen=xa._length??(rect.width-pL-15);
                 if(relX<pL||relX>pL+pLen)return;
                 var idx=Math.round(xa.p2c(relX-pL));
                 if(idx>=0&&idx<totalPoints){
