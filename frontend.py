@@ -1,14 +1,14 @@
 """
 frontend.py - 前端 HTML/CSS 渲染模組（主圖、指標、環境指標、籌碼與分點總入口）
 (依邏輯職責拆分為 frnt_broker.py 與本主圖/指標/環境指標/籌碼渲染總入口，維持 100% 向後相容匯出)
-版本: 202611291615
+版本: 202611291625
 """
 
 import json
 import pandas as pd
 
 MODULE_NAME = "frontend"
-MODULE_VERSION = "202611291615"
+MODULE_VERSION = "202611291625"
 
 from frnt_broker import (
     COMMON_CSS,
@@ -21,7 +21,7 @@ from frnt_broker import (
 )
 
 
-def get_legend_html(version_tag: str = "202611291615") -> str:
+def get_legend_html(version_tag: str = "202611291625") -> str:
     """
     【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
     1. 修改目的：依需求縮減頂部圖例區塊，僅保留 `📌 圖例說明： ▲ 周轉≥10% ｜ ▼ 周轉≥20%` 單行顯示，
@@ -57,13 +57,21 @@ function fmtDiff(v,d){if(v===null||v===undefined||isNaN(v))return'-';var n=Numbe
 """
 
 
-def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int = 270, initial_disp_days: int = 20, initial_end_idx: int = None) -> str:
+def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int = 270, initial_disp_days: int = 20, initial_end_idx: int = None, weather_payload: dict = None) -> str:
+    """
+    【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
+    1. 修改目的：新增 `weather_payload` 參數；勾選「氣候變化指示（台北）」時，在主圖 K 線 X 軸日期文字正下方繪製「台北氣候變化」灰色帶狀區
+       與每日 Emoji 燈號，並同步於主圖頂部資訊條顯示當日氣溫與氣候狀態。
+    2. 防呆防錯原因：透過 `baseAnns` 完整保留 `pTop.layout.annotations` 原有波段 `〔頭〕`／`〔底〕` 轉折標記，僅疊加可視範圍之氣候 Emoji；
+       未勾選時不增加底部留白，維持原有主圖高度與跨圖同步邏輯。
+    """
     n_pts = len(df)
     end_idx = n_pts - 1 if initial_end_idx is None else initial_end_idx
     dates_list = _extract_dates_list(df)
     vols_list = df['Volume_Sheets'].tolist() if 'Volume_Sheets' in df.columns else (df['Volume'] / 1000.0).tolist()
     to_col = 'Turnover_Rate' if 'Turnover_Rate' in df.columns else ('TurnoverRate' if 'TurnoverRate' in df.columns else None)
     turnover_list = df[to_col].fillna(0).tolist() if to_col else [0] * n_pts
+    w_obj = weather_payload if isinstance(weather_payload, dict) else {"enabled": False, "items": []}
 
     tpl = COMMON_CSS + """
     <div class="frame-root" id="__CID___root">
@@ -77,11 +85,43 @@ def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int
     <script>(function(){__HELPERS__
         var pTop=__P_TOP__,dates=__DATES__,opens=__OPENS__,highs=__HIGHS__,lows=__LOWS__,closes=__CLOSES__,vols=__VOLS__;
         var ma5s=__MA5S__,ma20s=__MA20S__,ma60s=__MA60S__,turnovers=__TURNOVERS__;
+        var weatherObj=__WEATHER_JSON__;
+        var weatherEnabled=Boolean(weatherObj&&weatherObj.enabled);
+        var weatherItems=(weatherObj&&Array.isArray(weatherObj.items))?weatherObj.items:[];
         var totalPoints=dates.length,initEnd=__INIT_END__,targetDays=Number(__DISP_DAYS__)||20;
         var currentR0=Math.max(0,initEnd-targetDays+1)-0.5,currentR1=initEnd+0.5,isUpdating=false;
         var rootEl=document.getElementById('__CID___root'),elTop=document.getElementById('__CID___top'),info1=document.getElementById('__CID___info1');
         var lineX=document.getElementById('__CID___line_x'),lineY=document.getElementById('__CID___line_y');
         bindNoLongPress(elTop);
+        var baseAnns=Array.isArray(pTop.layout.annotations)?pTop.layout.annotations.slice():[];
+        function buildTopAnnotations(r0,r1){
+            var anns=baseAnns.slice();
+            if(weatherEnabled){
+                anns.push({
+                    x:-0.008,y:-0.142,xref:'paper',yref:'paper',xanchor:'right',yanchor:'middle',
+                    text:'<b>台北氣候變化</b>',
+                    font:{size:12,color:'#0f172a'},bgcolor:'rgba(255,255,255,0.92)',borderpad:1,showarrow:false
+                });
+                if(weatherItems.length>0){
+                    var s=Math.max(0,Math.ceil(r0)),e=Math.min(totalPoints-1,Math.floor(r1));
+                    var span=Math.max(1,e-s+1);
+                    var step=span>90?Math.ceil(span/90):1;
+                    for(var i=s;i<=e;i+=step){
+                        var it=(i<weatherItems.length)?weatherItems[i]:null;
+                        var ic=(it&&it.icon)?String(it.icon):'';
+                        if(ic){
+                            anns.push({
+                                x:dates[i],y:-0.142,xref:'x',yref:'paper',xanchor:'center',yanchor:'middle',
+                                text:ic,
+                                font:{size:13,color:'#0f172a'},
+                                showarrow:false
+                            });
+                        }
+                    }
+                }
+            }
+            return anns;
+        }
         function pushTopH(){if(!rootEl)return;
             var h=Math.ceil(rootEl.scrollHeight)+8;
             if(window.parent&&window.parent!==window){window.parent.postMessage({isStreamlitMessage:true,type:"streamlit:setFrameHeight",height:h},"*");
@@ -102,13 +142,35 @@ def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int
         function renderInfo(idx){if(idx<0||idx>=totalPoints)return;
             var d=dates[idx],c=closes[idx],o=opens[idx],h=highs[idx],l=lows[idx],prev=idx>0?closes[idx-1]:o;
             var diff=c-prev,pct=prev?(diff/prev*100):0,cls=diff>0?'val-up':(diff<0?'val-dn':'');
-            info1.innerHTML='<span class="tag-lbl"><b>'+d+'</b></span>開:<span class="'+(o>prev?'val-up':(o<prev?'val-dn':''))+'">'+fmtNum(o)+'</span> 高:<span class="'+(h>prev?'val-up':(h<prev?'val-dn':''))+'">'+fmtNum(h)+'</span> 低:<span class="'+(l>prev?'val-up':(l<prev?'val-dn':''))+'">'+fmtNum(l)+'</span> 收:<span class="'+cls+'">'+fmtNum(c)+' ('+(diff>0?'+':'')+fmtNum(diff)+', '+(pct>0?'+':'')+fmtNum(pct)+'%)</span> 量:'+fmtNum(vols[idx],0)+'張 <span class="tag-lbl"><b>換手:'+fmtNum(turnovers[idx])+'%</b></span> MA5:'+fmtNum(ma5s[idx])+' MA20:'+fmtNum(ma20s[idx])+' MA60:'+fmtNum(ma60s[idx]);
+            var wHtml='';
+            if(weatherEnabled&&idx<weatherItems.length){
+                var wi=weatherItems[idx];
+                if(wi&&wi.t_mean!==null&&wi.t_mean!==undefined){
+                    var rainTxt=(wi.rain!==null&&wi.rain!==undefined&&Number(wi.rain)>0)?(' 雨:'+Number(wi.rain).toFixed(1)+'mm'):'';
+                    wHtml=' ｜ <span class="tag-lbl"><b>氣候(台北):</b></span><span style="color:#0f172a;font-weight:600;">'+Number(wi.t_mean).toFixed(1)+'°C '+wi.status_text+rainTxt+'</span>';
+                }else{
+                    wHtml=' ｜ <span class="tag-lbl"><b>氣候(台北):</b></span><span style="color:#64748b;">無資料</span>';
+                }
+            }
+            info1.innerHTML='<span class="tag-lbl"><b>'+d+'</b></span>開:<span class="'+(o>prev?'val-up':(o<prev?'val-dn':''))+'">'+fmtNum(o)+'</span> 高:<span class="'+(h>prev?'val-up':(h<prev?'val-dn':''))+'">'+fmtNum(h)+'</span> 低:<span class="'+(l>prev?'val-up':(l<prev?'val-dn':''))+'">'+fmtNum(l)+'</span> 收:<span class="'+cls+'">'+fmtNum(c)+' ('+(diff>0?'+':'')+fmtNum(diff)+', '+(pct>0?'+':'')+fmtNum(pct)+'%)</span> 量:'+fmtNum(vols[idx],0)+'張 <span class="tag-lbl"><b>換手:'+fmtNum(turnovers[idx])+'%</b></span> MA5:'+fmtNum(ma5s[idx])+' MA20:'+fmtNum(ma20s[idx])+' MA60:'+fmtNum(ma60s[idx])+wHtml;
             pushTopH();
         }
         var b0=calcBounds(currentR0,currentR1);
         pTop.layout.height=Number(__TOP_H__)||296;
         pTop.layout.xaxis.range=[currentR0,currentR1];if(pTop.layout.xaxis2)pTop.layout.xaxis2.range=[currentR0,currentR1];
         pTop.layout.yaxis.range=b0.p;if(pTop.layout.yaxis2){pTop.layout.yaxis2.range=b0.v;pTop.layout.yaxis2.tick0=0;}
+        if(weatherEnabled){
+            pTop.layout.margin=pTop.layout.margin||{};
+            pTop.layout.margin.l=Math.max(Number(pTop.layout.margin.l)||60,84);
+            pTop.layout.margin.b=Math.max(Number(pTop.layout.margin.b)||28,58);
+            pTop.layout.margin.autoexpand=false;
+            pTop.layout.shapes=Array.isArray(pTop.layout.shapes)?pTop.layout.shapes.slice():[];
+            pTop.layout.shapes.push({
+                type:'rect',xref:'paper',x0:0,x1:1,yref:'paper',y0:-0.205,y1:-0.080,
+                fillcolor:'rgba(226,232,240,0.92)',line:{color:'rgba(148,163,184,0.95)',width:1}
+            });
+        }
+        pTop.layout.annotations=buildTopAnnotations(currentR0,currentR1);
         Plotly.newPlot(elTop,pTop.data,pTop.layout,PLOTLY_LOCKED_CFG).then(function(){renderInfo(initEnd);pushTopH();
             if(typeof ResizeObserver!=='undefined'&&rootEl){var rzTimer=null;
                 new ResizeObserver(function(){pushTopH();
@@ -123,11 +185,15 @@ def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int
                 isUpdating=true;var span=r1-r0,maxB=(totalPoints-1)+0.5;
                 if(r1>maxB){r1=maxB;r0=r1-span;}currentR0=r0;currentR1=r1;
                 var vb=calcBounds(r0,r1);broadcastToSiblings({type:'MCHART_SYNC_XRANGE',r0:r0,r1:r1});
-                Plotly.relayout(elTop,{'xaxis.range':[r0,r1],'xaxis2.range':[r0,r1],'yaxis.range':vb.p,'yaxis2.range':vb.v}).finally(function(){setTimeout(function(){isUpdating=false;},8);});
+                var relUpd={'xaxis.range':[r0,r1],'xaxis2.range':[r0,r1],'yaxis.range':vb.p,'yaxis2.range':vb.v};
+                if(weatherEnabled)relUpd['annotations']=buildTopAnnotations(r0,r1);
+                Plotly.relayout(elTop,relUpd).finally(function(){setTimeout(function(){isUpdating=false;},8);});
             });
             window.addEventListener('message',function(ev){var msg=ev.data||{};
                 if(msg.type==='MCHART_SYNC_XRANGE'&&!isUpdating){isUpdating=true;currentR0=msg.r0;currentR1=msg.r1;var vb=calcBounds(currentR0,currentR1);
-                    Plotly.relayout(elTop,{'xaxis.range':[currentR0,currentR1],'xaxis2.range':[currentR0,currentR1],'yaxis.range':vb.p,'yaxis2.range':vb.v}).finally(function(){setTimeout(function(){isUpdating=false;},8);});
+                    var relUpd={'xaxis.range':[currentR0,currentR1],'xaxis2.range':[currentR0,currentR1],'yaxis.range':vb.p,'yaxis2.range':vb.v};
+                    if(weatherEnabled)relUpd['annotations']=buildTopAnnotations(currentR0,currentR1);
+                    Plotly.relayout(elTop,relUpd).finally(function(){setTimeout(function(){isUpdating=false;},8);});
                 }else if(msg.type==='MCHART_SYNC_FOCUS'&&msg.idx>=0)renderInfo(msg.idx);
             });
             function onMove(e){var cx=(e.touches&&e.touches.length>0)?e.touches[0].clientX:e.clientX;if(cx===undefined)return;
@@ -154,6 +220,7 @@ def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int
             .replace("__MA20S__", json.dumps(df['MA20'].fillna(0).tolist() if 'MA20' in df.columns else [0] * n_pts))
             .replace("__MA60S__", json.dumps(df['MA60'].fillna(0).tolist() if 'MA60' in df.columns else [0] * n_pts))
             .replace("__TURNOVERS__", json.dumps(turnover_list))
+            .replace("__WEATHER_JSON__", json.dumps(w_obj, ensure_ascii=False))
             .replace("__DISP_DAYS__", str(initial_disp_days)).replace("__INIT_END__", str(end_idx))
             )
 
@@ -239,9 +306,9 @@ def get_tech_tab_html(fig_btm, df: pd.DataFrame, chart_id: str, tech_height: int
 def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env_height: int = 340, initial_disp_days: int = 20, initial_end_idx: int = None, weather_payload: dict = None) -> str:
     """
     【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
-    1. 修改目的：將「台北氣候變化」每日 Emoji 標記改為以 `layout.annotations`（`xref:'x', yref:'paper', y:-0.126`）渲染於 X 軸日期文字正下方之灰色帶狀區，
-       並於初始繪製及左右平移縮放（`plotly_relayout` / `MCHART_SYNC_XRANGE`）時即時同步更新可視區間內的氣候標記，徹底解決 `scatter(mode='text')` 在負座標被軸框裁切隱藏之問題。
-    2. 防呆防錯原因：移除多餘的 `yaxis3` 與 `scatter(mode='text')` 軌跡，僅針對目前可視區間（`r0 ~ r1`）產生氣候標記，兼顧流暢度與 Emoji 原色清晰度。
+    1. 修改目的：台北氣候變化燈號及資訊條已移至主圖（`get_top_chart_html`），環境指標副圖專注顯示全球 VIX 風險指數折線與數值，
+       移除重複的氣候帶狀區與資訊條文字。
+    2. 防呆防錯原因：保留 `weather_payload` 簽名參數維持向後相容，VIX 雙軸（`y` 與 `y2`）動態縮放與跨圖同步邏輯完整保留。
     """
     n_pts = len(df)
     end_idx = n_pts - 1 if initial_end_idx is None else initial_end_idx
@@ -256,7 +323,6 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
             month_ticks_text.append(d.strftime('%m月'))
 
     series_list = (vix_payload or {}).get("series") or []
-    w_obj = weather_payload if isinstance(weather_payload, dict) else {"enabled": False, "items": []}
 
     tpl = COMMON_CSS + """
     <div class="frame-root" id="__CID___env_root">
@@ -266,9 +332,7 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
     </div>
     <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
     <script>(function(){__HELPERS__
-        var dates=__DATES__,seriesList=__SERIES_JSON__,weatherObj=__WEATHER_JSON__,tickVals=__TICK_VALS__,tickTexts=__TICK_TEXTS__;
-        var weatherEnabled=Boolean(weatherObj&&weatherObj.enabled);
-        var weatherItems=(weatherObj&&Array.isArray(weatherObj.items))?weatherObj.items:[];
+        var dates=__DATES__,seriesList=__SERIES_JSON__,tickVals=__TICK_VALS__,tickTexts=__TICK_TEXTS__;
         var totalPoints=dates.length,initEnd=__INIT_END__,targetDays=Number(__DISP_DAYS__)||20;
         var currentR0=Math.max(0,initEnd-targetDays+1)-0.5,currentR1=initEnd+0.5,isUpdating=false;
         var rootEl=document.getElementById('__CID___env_root'),elEnv=document.getElementById('__CID___env');
@@ -297,38 +361,6 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
             var r2Out=(y2Min===Infinity)?[0,85]:[Math.max(0,y2Min-((y2Max>y2Min)?(y2Max-y2Min)*0.12:3.5)),y2Max+((y2Max>y2Min)?(y2Max-y2Min)*0.12:3.5)];
             return{y1:r1Out,y2:r2Out};
         }
-        function buildAnnotations(r0,r1){
-            var anns=[
-                {x:0.008,y:0.98,xref:'paper',yref:'y domain',xanchor:'left',yanchor:'top',
-                 text:'<b>全球 VIX 風險（波動率）指數</b>',
-                 font:{size:12,color:'#1e293b'},bgcolor:'rgba(255,255,255,0.88)',borderpad:2,showarrow:false}
-            ];
-            if(weatherEnabled){
-                anns.push({
-                    x:-0.008,y:-0.126,xref:'paper',yref:'paper',xanchor:'right',yanchor:'middle',
-                    text:'<b>台北氣候變化</b>',
-                    font:{size:12,color:'#0f172a'},bgcolor:'rgba(255,255,255,0.92)',borderpad:1,showarrow:false
-                });
-                if(weatherItems.length>0){
-                    var s=Math.max(0,Math.ceil(r0)),e=Math.min(totalPoints-1,Math.floor(r1));
-                    var span=Math.max(1,e-s+1);
-                    var step=span>90?Math.ceil(span/90):1;
-                    for(var i=s;i<=e;i+=step){
-                        var it=(i<weatherItems.length)?weatherItems[i]:null;
-                        var ic=(it&&it.icon)?String(it.icon):'';
-                        if(ic){
-                            anns.push({
-                                x:dates[i],y:-0.126,xref:'x',yref:'paper',xanchor:'center',yanchor:'middle',
-                                text:ic,
-                                font:{size:13,color:'#0f172a'},
-                                showarrow:false
-                            });
-                        }
-                    }
-                }
-            }
-            return anns;
-        }
         function renderInfo(idx){if(idx<0||idx>=totalPoints)return;
             var d=dates[idx];
             var parts=['<span class="tag-lbl"><b>'+d+'</b></span> <span class="tag-lbl"><b>全球VIX風險指數</b></span>'];
@@ -340,15 +372,6 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
                     var v=(s.values&&idx<s.values.length)?s.values[idx]:null;
                     var valTxt=(v!==null&&v!==undefined&&!isNaN(Number(v)))?Number(v).toFixed(2):'無資料';
                     parts.push('<span style="color:'+s.color+';font-weight:bold;">■ '+s.label+'('+s.code+'):'+valTxt+'</span>');
-                }
-            }
-            if(weatherEnabled&&idx<weatherItems.length){
-                var wi=weatherItems[idx];
-                if(wi&&wi.t_mean!==null&&wi.t_mean!==undefined){
-                    var rainTxt=(wi.rain!==null&&wi.rain!==undefined&&Number(wi.rain)>0)?(' 雨:'+Number(wi.rain).toFixed(1)+'mm'):'';
-                    parts.push('<span class="tag-lbl"><b>氣候(台北):</b></span><span style="color:#0f172a;font-weight:600;">'+Number(wi.t_mean).toFixed(1)+'°C '+wi.status_text+rainTxt+'</span>');
-                }else{
-                    parts.push('<span class="tag-lbl"><b>氣候(台北):</b></span><span style="color:#64748b;">無資料</span>');
                 }
             }
             var htmlStr=parts.join(' ｜ ');
@@ -371,25 +394,23 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
             });
         }
         var yb0=calcYBounds(currentR0,currentR1);
-        var btmMargin=weatherEnabled?58:28;
         var shapesList=[
             {type:'line',xref:'paper',x0:0,x1:1,yref:'y',y0:20,y1:20,line:{color:'rgba(148,163,184,0.55)',width:1,dash:'dot'}},
             {type:'line',xref:'paper',x0:0,x1:1,yref:'y',y0:30,y1:30,line:{color:'rgba(239,68,68,0.50)',width:1,dash:'dot'}}
         ];
-        if(weatherEnabled){
-            shapesList.push({
-                type:'rect',xref:'paper',x0:0,x1:1,yref:'paper',y0:-0.185,y1:-0.068,
-                fillcolor:'rgba(226,232,240,0.92)',line:{color:'rgba(148,163,184,0.95)',width:1}
-            });
-        }
+        var annList=[
+            {x:0.008,y:0.98,xref:'paper',yref:'y domain',xanchor:'left',yanchor:'top',
+             text:'<b>全球 VIX 風險（波動率）指數</b>',
+             font:{size:12,color:'#1e293b'},bgcolor:'rgba(255,255,255,0.88)',borderpad:2,showarrow:false}
+        ];
         var layout={
             font:{size:12},
             template:'plotly_white',
             hovermode:false,
             dragmode:'pan',
             showlegend:false,
-            height:Number(__ENV_H__)||350,
-            margin:{l:84,r:15,t:12,b:btmMargin,autoexpand:false},
+            height:Number(__ENV_H__)||340,
+            margin:{l:60,r:15,t:12,b:28,autoexpand:false},
             xaxis:{
                 type:'category',
                 range:[currentR0,currentR1],
@@ -420,7 +441,7 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
                 showspikes:false
             },
             shapes:shapesList,
-            annotations:buildAnnotations(currentR0,currentR1)
+            annotations:annList
         };
         Plotly.newPlot(elEnv,traces,layout,PLOTLY_LOCKED_CFG).then(function(){
             renderInfo(initEnd);
@@ -442,20 +463,20 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
                 currentR0=r0;currentR1=r1;
                 var yb=calcYBounds(r0,r1);
                 broadcastToSiblings({type:'MCHART_SYNC_XRANGE',r0:r0,r1:r1});
-                Plotly.relayout(elEnv,{'xaxis.range':[r0,r1],'yaxis.range':yb.y1,'yaxis2.range':yb.y2,'annotations':buildAnnotations(r0,r1)}).finally(function(){setTimeout(function(){isUpdating=false;},8);});
+                Plotly.relayout(elEnv,{'xaxis.range':[r0,r1],'yaxis.range':yb.y1,'yaxis2.range':yb.y2}).finally(function(){setTimeout(function(){isUpdating=false;},8);});
             });
             window.addEventListener('message',function(ev){
                 var msg=ev.data||{};
                 if(msg.type==='MCHART_SYNC_XRANGE'&&!isUpdating){
                     isUpdating=true;currentR0=msg.r0;currentR1=msg.r1;
                     var yb=calcYBounds(currentR0,currentR1);
-                    Plotly.relayout(elEnv,{'xaxis.range':[currentR0,currentR1],'yaxis.range':yb.y1,'yaxis2.range':yb.y2,'annotations':buildAnnotations(currentR0,currentR1)}).finally(function(){setTimeout(function(){isUpdating=false;},8);});
+                    Plotly.relayout(elEnv,{'xaxis.range':[currentR0,currentR1],'yaxis.range':yb.y1,'yaxis2.range':yb.y2}).finally(function(){setTimeout(function(){isUpdating=false;},8);});
                 }else if(msg.type==='MCHART_SYNC_FOCUS'){
                     if(msg.showLine&&msg.idx>=0){
                         renderInfo(msg.idx);
                         var xa=elEnv._fullLayout?elEnv._fullLayout.xaxis:null;
                         if(xa&&typeof xa.c2p==='function'){
-                            lineEnv.style.left=(xa.c2p(msg.idx)+(xa._offset||84))+'px';
+                            lineEnv.style.left=(xa.c2p(msg.idx)+(xa._offset||60))+'px';
                             lineEnv.style.display='block';
                         }
                     }else{
@@ -468,7 +489,7 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
                 if(cx===undefined)return;
                 var rect=elEnv.getBoundingClientRect(),relX=cx-rect.left,xa=elEnv._fullLayout?elEnv._fullLayout.xaxis:null;
                 if(!xa||typeof xa.p2c!=='function')return;
-                var pL=xa._offset??84,pLen=xa._length??(rect.width-pL-15);
+                var pL=xa._offset??60,pLen=xa._length??(rect.width-pL-15);
                 if(relX<pL||relX>pL+pLen)return;
                 var idx=Math.round(xa.p2c(relX-pL));
                 if(idx>=0&&idx<totalPoints){
@@ -493,7 +514,6 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
             .replace("__ENV_H__", str(env_height))
             .replace("__DATES__", json.dumps(dates_list))
             .replace("__SERIES_JSON__", json.dumps(series_list, ensure_ascii=False))
-            .replace("__WEATHER_JSON__", json.dumps(w_obj, ensure_ascii=False))
             .replace("__TICK_VALS__", json.dumps(month_ticks_vals))
             .replace("__TICK_TEXTS__", json.dumps(month_ticks_text))
             .replace("__DISP_DAYS__", str(initial_disp_days))
