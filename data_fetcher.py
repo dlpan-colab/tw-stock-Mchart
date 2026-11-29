@@ -1,5 +1,5 @@
 """
-data_fetcher.py - 整合技術與籌碼資料擷取模組（對外統一入口）
+data_fetcher.py - 整合技術與籌碼資料擷取模組（對外統一入口） 
 (依邏輯職責拆分為 ftch_kline_chip.py、ftch_tdcc_dash.py、ftch_gov8.py、ftch_broker.py 與本全市籌碼批次增補總入口，維持 100% 向後相容匯出)
 版本: 202611242207
 """
