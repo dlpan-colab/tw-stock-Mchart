@@ -1,5 +1,5 @@
 """
-ftch_vix.py - 全球主要市場與商品 VIX 波動率（風險）指數及台北氣候變化抓取、SQLite 持久化與時間軸對齊模組
+ftch_vix.py - 全球主要市場與商品 VIX 波動率（風險）指數及台北氣候變化抓取、SQLite 持久化與時間軸對齊模組 
 (專責抓取全球 VIX 風險指數與台北氣候變化，儲存於 data_env_vix.db 並與 Google Drive StockApp 雙向同步)
 版本: 202611291540
 """
