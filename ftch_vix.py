@@ -1,7 +1,7 @@
 """
-ftch_vix.py - 全球主要市場與商品 VIX 波動率（風險）指數抓取與時間軸對齊模組
-(專責抓取台指期、道瓊、費半、納斯達克、S&P、韓股、日經、石油、黃金、大豆之官方 VIX 風險指數並快取)
-版本: 202611291240
+ftch_vix.py - 全球主要市場與商品 VIX 波動率（風險）指數及台北氣候變化抓取與時間軸對齊模組
+(專責抓取台指期、道瓊、費半、納斯達克、S&P、韓股、日經、石油、黃金、大豆之官方 VIX 風險指數與台北氣候變化並快取)
+版本: 202611291505
 """
 
 import io
@@ -12,13 +12,15 @@ import streamlit as st
 from datetime import datetime, timedelta
 
 MODULE_NAME = "ftch_vix"
-MODULE_VERSION = "202611291240"
+MODULE_VERSION = "202611291505"
 
 REQ_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
     "Accept": "text/html,application/xhtml+xml,application/xml,application/json,text/csv,*/*;q=0.8",
     "Accept-Language": "zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7",
 }
+
+WEATHER_SOURCE_URL = "https://open-meteo.com/en/docs/historical-weather-api"
 
 # 【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
 # 1. 修改目的：定義 10 項全球主要市場與商品官方 VIX 風險指數（非交易價格/成交值）之設定、預設勾選狀態與官方資料源網址；
@@ -278,7 +280,6 @@ def _fetch_taifex_vix_series(years_back: int = 2) -> dict:
     out = {}
     now_tw = datetime.utcnow() + timedelta(hours=8)
     start_dt = now_tw - timedelta(days=max(400, int(years_back) * 370))
-    # 分段查詢（每次最多約 180 天，避免期交所單次區間限制）
     cur_end = now_tw.date()
     min_start = start_dt.date()
     while cur_end >= min_start:
@@ -286,7 +287,6 @@ def _fetch_taifex_vix_series(years_back: int = 2) -> dict:
         s_str = cur_start.strftime("%Y/%m/%d")
         e_str = cur_end.strftime("%Y/%m/%d")
         fetched_chunk = False
-        # 優先嘗試期交所 CSV 下載端點
         try:
             res_csv = requests.post(
                 "https://www.taifex.com.tw/cht/3/vixDataDown",
@@ -310,7 +310,6 @@ def _fetch_taifex_vix_series(years_back: int = 2) -> dict:
                     d_iso = _norm_date_iso(parts[0])
                     if not d_iso:
                         continue
-                    # 取該列最後一個有效正浮點數（收盤 VIX）
                     num_vals = []
                     for cell in parts[1:]:
                         try:
@@ -325,7 +324,6 @@ def _fetch_taifex_vix_series(years_back: int = 2) -> dict:
         except Exception:
             pass
 
-        # 備援嘗試期交所 HTML 查詢頁面
         if not fetched_chunk:
             try:
                 res_html = requests.post(
@@ -412,7 +410,6 @@ def build_aligned_vix_payload(dates_list: list, selected_keys: list) -> dict:
             continue
 
         sorted_hist_dates = sorted(raw_map.keys())
-        # 先找出 dates_list 首日前最近一筆有效值作為起始回補（若有）
         first_d = dates_list[0] if dates_list else ""
         last_val = None
         for hd in sorted_hist_dates:
@@ -445,6 +442,140 @@ def build_aligned_vix_payload(dates_list: list, selected_keys: list) -> dict:
         "dates": list(dates_list or []),
         "series": aligned_series,
         "meta_all": VIX_ITEMS_META,
+    }
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def fetch_taipei_weather_history(years_back: int = 5) -> dict:
+    """
+    【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
+    1. 修改目的：從 Open-Meteo 抓取台北（25.0330, 121.5654，timezone=Asia/Taipei）歷史及近期日均溫與累積雨量，
+       依連續日曆日計算每日氣候變化 Emoji 指示（❄️變冷、☀️回暖、🌧️下雨、🌤️雨停）並快取 30 分鐘。
+    2. 防呆防錯原因：合併 `archive-api.open-meteo.com/v1/archive`（多年歷史）與 `api.open-meteo.com/v1/forecast?past_days=14&forecast_days=1`（近期至當日），
+       以連續日曆日計算前日溫差（<= -2.5°C 變冷、>= +2.5°C 回暖）與前日雨量轉晴（前日 >= 1.0mm 且當日 < 1.0mm 雨停），避免跨週末交易日跳空誤判。
+    """
+    raw_daily = {}
+    now_tw = datetime.utcnow() + timedelta(hours=8)
+    start_str = (now_tw - timedelta(days=max(400, int(years_back) * 366))).strftime("%Y-%m-%d")
+    arch_end_str = (now_tw - timedelta(days=2)).strftime("%Y-%m-%d")
+
+    # 1. 歷史歸檔 API
+    try:
+        arch_url = (
+            f"https://archive-api.open-meteo.com/v1/archive?"
+            f"latitude=25.0330&longitude=121.5654&start_date={start_str}&end_date={arch_end_str}"
+            f"&daily=temperature_2m_mean,precipitation_sum&timezone=Asia%2FTaipei"
+        )
+        res_a = requests.get(arch_url, headers=REQ_HEADERS, timeout=12)
+        if res_a.status_code == 200:
+            d_obj = (res_a.json() or {}).get("daily") or {}
+            times = d_obj.get("time") or []
+            t_means = d_obj.get("temperature_2m_mean") or []
+            rains = d_obj.get("precipitation_sum") or []
+            for dt_s, tm, rn in zip(times, t_means, rains):
+                if dt_s and tm is not None:
+                    raw_daily[str(dt_s)] = {
+                        "t_mean": float(tm),
+                        "rain": float(rn) if rn is not None else 0.0,
+                    }
+    except Exception:
+        pass
+
+    # 2. 近期 14 日至當日 API（覆蓋補齊最新日期）
+    try:
+        fc_url = (
+            "https://api.open-meteo.com/v1/forecast?"
+            "latitude=25.0330&longitude=121.5654&daily=temperature_2m_mean,precipitation_sum"
+            "&timezone=Asia%2FTaipei&past_days=14&forecast_days=1"
+        )
+        res_f = requests.get(fc_url, headers=REQ_HEADERS, timeout=10)
+        if res_f.status_code == 200:
+            d_obj = (res_f.json() or {}).get("daily") or {}
+            times = d_obj.get("time") or []
+            t_means = d_obj.get("temperature_2m_mean") or []
+            rains = d_obj.get("precipitation_sum") or []
+            for dt_s, tm, rn in zip(times, t_means, rains):
+                if dt_s and tm is not None:
+                    raw_daily[str(dt_s)] = {
+                        "t_mean": float(tm),
+                        "rain": float(rn) if rn is not None else 0.0,
+                    }
+    except Exception:
+        pass
+
+    if not raw_daily:
+        return {}
+
+    sorted_dates = sorted(raw_daily.keys())
+    out = {}
+    prev_t = None
+    prev_r = None
+    for dt_s in sorted_dates:
+        cur_t = raw_daily[dt_s]["t_mean"]
+        cur_r = raw_daily[dt_s]["rain"]
+        icons = []
+        labels = []
+        if prev_t is not None:
+            dt_diff = cur_t - prev_t
+            if dt_diff <= -2.5:
+                icons.append("❄️")
+                labels.append("❄️變冷")
+            elif dt_diff >= 2.5:
+                icons.append("☀️")
+                labels.append("☀️回暖")
+        if cur_r >= 1.0:
+            icons.append("🌧️")
+            labels.append("🌧️下雨")
+        elif prev_r is not None and prev_r >= 1.0 and cur_r < 1.0:
+            icons.append("🌤️")
+            labels.append("🌤️雨停")
+
+        out[dt_s] = {
+            "t_mean": round(cur_t, 1),
+            "rain": round(cur_r, 1),
+            "icon": "".join(icons),
+            "status_text": " ".join(labels) if labels else "平穩",
+        }
+        prev_t = cur_t
+        prev_r = cur_r
+
+    return out
+
+
+def build_aligned_weather_payload(dates_list: list, enabled: bool = True) -> dict:
+    """
+    【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
+    1. 修改目的：將台北每日氣候變化資料對齊主圖 K 線交易日軸 `dates_list`，供前端於環境指標副圖底部繪製 Emoji 標記與資訊條顯示。
+    2. 防呆防錯原因：當 `enabled=False`（未勾選氣候變化指示）時直接回傳 `enabled: False` 與空列表，不觸發任何 API 請求與繪圖。
+    """
+    if not enabled:
+        return {"enabled": False, "items": [], "source_url": WEATHER_SOURCE_URL}
+
+    w_map = fetch_taipei_weather_history(years_back=5)
+    items = []
+    for d_iso in (dates_list or []):
+        rec = w_map.get(d_iso)
+        if rec:
+            items.append({
+                "date": d_iso,
+                "t_mean": rec["t_mean"],
+                "rain": rec["rain"],
+                "icon": rec["icon"],
+                "status_text": rec["status_text"],
+            })
+        else:
+            items.append({
+                "date": d_iso,
+                "t_mean": None,
+                "rain": None,
+                "icon": "",
+                "status_text": "無資料",
+            })
+
+    return {
+        "enabled": True,
+        "items": items,
+        "source_url": WEATHER_SOURCE_URL,
     }
 
 ## EOF ftch_vix.py
