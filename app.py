@@ -1,5 +1,5 @@
 """
-app.py - 主應用程式介面與生命週期控制（三主頁籤路由總入口）
+app.py - 主應用程式介面與生命週期控制（三主頁籤路由總入口） 
 (依邏輯職責拆分為 app_broker_cache.py、app_dashboard.py、app_settings.py、app_market_batch_maint.py、app_stock_view.py 與本主入口，維持三主頁籤架構)
 版本: 202611262030
 """
