@@ -1,5 +1,5 @@
 """
-ftch_inst_margin.py - 三大法人與個股/大盤全市場資券籌碼爬蟲模組
+ftch_inst_margin.py - 三大法人與個股/大盤全市場資券籌碼爬蟲模組 
 (自 ftch_kline_chip.py 依邏輯職責拆分，維持既有證交所 T86、櫃買 3itrade、FinMind 法人與上市/上櫃全市場資券主資料源)
 版本: 202611270925
 """
