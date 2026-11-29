@@ -1,8 +1,9 @@
 """
 ftch_vix.py - 全球主要市場與商品 VIX 波動率（風險）指數抓取與時間軸對齊模組
 (專責抓取台指期、道瓊、費半、納斯達克、S&P、韓股、日經、石油、黃金、大豆之官方 VIX 風險指數並快取)
-版本: 202611291155
+版本: 202611291240
 """
+
 import io
 import re
 import requests
@@ -11,7 +12,7 @@ import streamlit as st
 from datetime import datetime, timedelta
 
 MODULE_NAME = "ftch_vix"
-MODULE_VERSION = "202611291155"
+MODULE_VERSION = "202611291240"
 
 REQ_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
@@ -19,21 +20,23 @@ REQ_HEADERS = {
     "Accept-Language": "zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7",
 }
 
-# 【新增說明 2026-11-29】【修改目的與防呆防錯原因】：
-# 1. 修改目的：定義 10 項全球主要市場與商品官方 VIX 風險指數（非交易價格/成交值）之設定、預設勾選狀態與官方資料源網址。
-# 2. 防呆防錯原因：韓股（VKOSPI）目前無免費開放歷史日線 API，依事實原則標註 `supported=False` 並留空不畫替代指標。
+# 【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
+# 1. 修改目的：定義 10 項全球主要市場與商品官方 VIX 風險指數（非交易價格/成交值）之設定、預設勾選狀態與官方資料源網址；
+#    並將已實測確認無免費公開歷史日線 API 之台指期（VIXTWN）與大豆（^CIV）比照韓股（VKOSPI）設為 `supported=False` 停用留空。
+# 2. 防呆防錯原因：避免海外主機連線期交所逾時與 CBOE/Yahoo 無授權 403/404 請求，且絕不以其他公式替代無免費源項目；
+#    其餘 7 項已驗證之官方歷史日線來源（道瓊、費半、納斯達克、S&P、日經、石油、黃金）完整保留。
 VIX_ITEMS_META = [
     {
         "key": "tw_vix",
         "label": "台指期",
         "code": "VIXTWN",
-        "full_name": "臺指選擇權波動率指數",
+        "full_name": "臺指選擇權波動率指數（無免費公開歷史日線源）",
         "color": "#e11d48",
-        "default": True,
-        "supported": True,
-        "source_type": "taifex",
+        "default": False,
+        "supported": False,
+        "source_type": "none",
         "symbol": "VIXTWN",
-        "source_url": "https://www.taifex.com.tw/cht/3/getVixData",
+        "source_url": "https://www.taifex.com.tw/cht/7/vixDaily3MNew",
     },
     {
         "key": "dji_vix",
@@ -135,11 +138,11 @@ VIX_ITEMS_META = [
         "key": "soy_vix",
         "label": "大豆",
         "code": "^CIV",
-        "full_name": "CBOE 大豆波動率指數",
+        "full_name": "CBOE 大豆波動率指數（無免費官方歷史源）",
         "color": "#65a30d",
         "default": False,
-        "supported": True,
-        "source_type": "cboe_csv",
+        "supported": False,
+        "source_type": "none",
         "symbol": "CIV",
         "source_url": "https://cdn.cboe.com/api/global/us_indices/daily_prices/CIV_History.csv",
     },
@@ -278,13 +281,11 @@ def _fetch_taifex_vix_series(years_back: int = 2) -> dict:
     # 分段查詢（每次最多約 180 天，避免期交所單次區間限制）
     cur_end = now_tw.date()
     min_start = start_dt.date()
-
     while cur_end >= min_start:
         cur_start = max(min_start, cur_end - timedelta(days=175))
         s_str = cur_start.strftime("%Y/%m/%d")
         e_str = cur_end.strftime("%Y/%m/%d")
         fetched_chunk = False
-
         # 優先嘗試期交所 CSV 下載端點
         try:
             res_csv = requests.post(
@@ -356,17 +357,16 @@ def _fetch_taifex_vix_series(years_back: int = 2) -> dict:
                 pass
 
         cur_end = cur_start - timedelta(days=1)
-
     return out
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def fetch_single_vix_history(vix_key: str) -> dict:
     """
-    【新增說明 2026-11-29】【修改目的與防呆防錯原因】：
+    【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
     1. 修改目的：依單一 VIX 項目鍵值抓取並快取（TTL 30 分鐘），確保切換查詢個股或指數時不重複抓取、
        且僅在使用者實際勾選該 Check Box 時才觸發對應項目抓取。
-    2. 防呆防錯原因：對不支援免費官方歷史源之 `kr_vix` 直接回傳空字典 `{}`，絕不以其他公式替代。
+    2. 防呆防錯原因：對不支援免費官方歷史源之 `tw_vix`、`kr_vix`、`soy_vix` 直接回傳空字典 `{}`，絕不以其他公式替代。
     """
     meta = VIX_META_BY_KEY.get(vix_key)
     if not meta or not meta.get("supported", False):
@@ -374,7 +374,6 @@ def fetch_single_vix_history(vix_key: str) -> dict:
     s_type = meta.get("source_type")
     symbol = meta.get("symbol", "")
     src_url = meta.get("source_url", "")
-
     if s_type == "taifex":
         return _fetch_taifex_vix_series(years_back=3)
     if s_type == "yahoo":
@@ -394,7 +393,6 @@ def build_aligned_vix_payload(dates_list: list, selected_keys: list) -> dict:
     """
     selected_set = set(selected_keys or [])
     aligned_series = []
-
     for meta in VIX_ITEMS_META:
         k = meta["key"]
         if k not in selected_set or not meta.get("supported", False):
