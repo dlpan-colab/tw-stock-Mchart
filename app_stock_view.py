@@ -1,13 +1,11 @@
 """
 app_stock_view.py - 主頁籤 2「📈 個股」介面渲染模組
-(自 app.py 依邏輯職責拆分，維持上下雙複合選單、共用主圖與四大子頁籤互動機制，並整合四鍵同列與獨立代號輸入框)
-版本: 202611281625
+(自 app.py 依邏輯職責拆分，維持上下雙複合選單、共用主圖與五大子頁籤互動機制，並整合四鍵同列與獨立代號輸入框)
+版本: 202611291205
 """
-
 import re
 import streamlit as st
 import streamlit.components.v1 as components
-
 import cloud_sync
 from storage import (
     load_stock_history,
@@ -22,21 +20,24 @@ from frontend import (
     get_legend_html,
     get_top_chart_html,
     get_tech_tab_html,
+    get_env_vix_tab_html,
     get_chip_tab_html,
     get_broker_stats_tab_html,
     get_broker_daily_tab_html,
 )
 from app_broker_cache import get_cached_broker_payload
 from ftch_broker import ensure_focus_date_broker_daily_series
+from ftch_vix import VIX_ITEMS_META, build_aligned_vix_payload
 
 MODULE_NAME = "app_stock_view"
-MODULE_VERSION = "202611281625"
+MODULE_VERSION = "202611291205"
 
 
 def _on_direct_code_input_change():
     """
     【修訂說明 2026-11-26】【修改目的與防呆防錯原因】：
-    1. 修改目的：獨立 `st.text_input` 輸入股票或指數代號按 Enter 送出時，自動轉大寫並透過 `app.resolve_ticker_code` 正規化後切換 `st.session_state.stock_id`，並設定 `clear_direct_code_input = True` 供下一輪渲染前安全清空輸入框。
+    1. 修改目的：獨立 `st.text_input` 輸入股票或指數代號按 Enter 送出時，自動轉大寫並透過 `app.resolve_ticker_code`
+       正規化後切換 `st.session_state.stock_id`，並設定 `clear_direct_code_input = True` 供下一輪渲染前安全清空輸入框。
     2. 防呆防錯原因：嚴禁於 `on_change` 回呼內直接改寫已綁定之 `st.session_state.direct_stock_code_input`，
        避免觸發 `StreamlitWidgetAlreadyInstantiatedError` 導致切換標的失敗。
     """
@@ -62,11 +63,11 @@ def render_stock_tab(
     get_figures_fn,
 ):
     """
-    【修訂說明 2026-11-28】【修改目的與防呆防錯原因】：
-    1. 修改目的：在個股載入分點資料前，若目前關注交易日（如 2026-06-04）尚未具備近 10／20 日分點日況逐日明細，
-       自動呼叫 `ensure_focus_date_broker_daily_series` 按需補抓並清除 `get_cached_broker_payload` 快取，
-       確保點擊任一歷史交易日切換至「📈 分點日況」時皆能正常顯示柱狀圖（且寫入資料庫後第二次點選免重抓）。
-    2. 防呆防錯原因：僅針對個股且缺少該關注日日況明細時執行補抓，保留既有 iframe 高度設定、四鍵同列與雙複合選單邏輯。
+    【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
+    1. 修改目的：將原「📊 指標」更名為「📊 個股指標」，並新增「🌍 環境指標」次頁籤（含台指期／道瓊／費半／納斯達克／S&P／
+       韓股／日經／石油／黃金／大豆之官方 VIX 風險指數折線副圖、各資料源網址與副圖下方 10 項 Check Box）；
+       勾選狀態保存於 `st.session_state`，切換查詢個股或指數時不會重置勾選也不重複抓取，同時與主圖關注交易日同步。
+    2. 防呆防錯原因：韓股（`VKOSPI`）因無免費官方歷史源，依約定停用勾選並留空不畫替代指標；未勾選項目完全不抓資料不繪圖。
     """
     auth_st = cloud_sync.get_auth_status()
     status_icon = "🟡" if auth_st == 2 else ("🔵" if auth_st == 1 else "⚪")
@@ -79,12 +80,12 @@ def render_stock_tab(
     history_records = load_stock_history()
     history_codes = [str(item.get("code")).strip().upper() for item in history_records if item.get("code")]
     selector_options = format_options_fn(history_records)
-
     cur_code_upper = str(st.session_state.stock_id).strip().upper()
     cur_name_resolved = get_stock_chinese_name(cur_code_upper)
     cur_display_label = next(
         (opt for opt in selector_options if opt.split()[0] == cur_code_upper),
-        f"{cur_code_upper} {cur_name_resolved}".strip() if (cur_name_resolved and cur_name_resolved != cur_code_upper) else cur_code_upper
+        f"{cur_code_upper} {cur_name_resolved}".strip()
+        if (cur_name_resolved and cur_name_resolved != cur_code_upper) else cur_code_upper
     )
     if cur_display_label not in selector_options:
         selector_options = [cur_display_label] + selector_options
@@ -163,7 +164,6 @@ def render_stock_tab(
             if st.button("清除查詢個股紀錄", key="btn_clear_stock_history_row", use_container_width=True):
                 st.session_state.confirm_clear_all = False
                 if cur_code_upper not in history_codes and not cur_code_upper.startswith("^"):
-                    # 目前畫面為尚未寫入歷史清單之無效暫存輸入（如誤輸入 1），直接還原回原置頂標的
                     st.session_state.stock_id = history_codes[0] if history_codes else "2330"
                     st.session_state.promote_to_top = False
                     st.rerun()
@@ -193,20 +193,13 @@ def render_stock_tab(
         else:
             active_refresh_cfg = {
                 "base_date": "",
-                "kline_enabled": True,
-                "kline_days": 120,
-                "foreign_enabled": True,
-                "foreign_days": 120,
-                "trust_enabled": True,
-                "trust_days": 120,
-                "dealer_enabled": True,
-                "dealer_days": 120,
-                "margin_enabled": True,
-                "margin_days": 120,
-                "holding_enabled": True,
-                "holding_weeks": 1,
-                "broker_enabled": True,
-                "broker_days": 120,
+                "kline_enabled": True, "kline_days": 120,
+                "foreign_enabled": True, "foreign_days": 120,
+                "trust_enabled": True, "trust_days": 120,
+                "dealer_enabled": True, "dealer_days": 120,
+                "margin_enabled": True, "margin_days": 120,
+                "holding_enabled": True, "holding_weeks": 1,
+                "broker_enabled": True, "broker_days": 120,
             }
         broker_base_date = str(active_refresh_cfg.get("base_date", "") or "").strip()
         if active_refresh_cfg.get("broker_enabled", True):
@@ -261,9 +254,10 @@ def render_stock_tab(
         )
         components.html(top_html, height=actual_top_h + 62, scrolling=False)
 
-        # 下半部四大子頁籤（指標 / 籌碼 / 分點統計 / 分點日況）
-        tab_tech, tab_chip, tab_broker_stats, tab_broker_daily = st.tabs([
-            "📊 指標",
+        # 下半部五大子頁籤（個股指標 / 環境指標 / 籌碼 / 分點統計 / 分點日況）
+        tab_tech, tab_env, tab_chip, tab_broker_stats, tab_broker_daily = st.tabs([
+            "📊 個股指標",
+            "🌍 環境指標",
             "💰 籌碼",
             "📊 分點統計",
             "📈 分點日況"
@@ -279,8 +273,70 @@ def render_stock_tab(
                 initial_disp_days=st.session_state.disp_days,
                 initial_end_idx=safe_end_idx
             )
-            # 【修訂說明 2026-11-27】調高 iframe 預留高度至 tech_h + 175，避免手機折行裁切底部資訊條
             components.html(tech_html, height=tech_h + 175, scrolling=False)
+
+        with tab_env:
+            # 初始化 10 項 VIX 風險指數 Check Box 狀態（跨標的保持不重置）
+            for item_meta in VIX_ITEMS_META:
+                cb_state_key = f"env_vix_cb_{item_meta['key']}"
+                if cb_state_key not in st.session_state:
+                    st.session_state[cb_state_key] = bool(item_meta["default"]) if item_meta.get("supported", False) else False
+
+            selected_vix_keys = [
+                item_meta["key"]
+                for item_meta in VIX_ITEMS_META
+                if item_meta.get("supported", False) and bool(st.session_state.get(f"env_vix_cb_{item_meta['key']}", False))
+            ]
+
+            trade_dates_list_env = [d.strftime("%Y-%m-%d") for d in df_res.index]
+            with st.spinner("正在載入已勾選之全球 VIX 風險指數..."):
+                vix_payload = build_aligned_vix_payload(
+                    dates_list=trade_dates_list_env,
+                    selected_keys=selected_vix_keys,
+                )
+
+            env_h = 330 if st.session_state.is_mobile_mode else 360
+            env_html = get_env_vix_tab_html(
+                df=df_res,
+                chart_id=chart_id,
+                vix_payload=vix_payload,
+                env_height=env_h,
+                initial_disp_days=st.session_state.disp_days,
+                initial_end_idx=safe_end_idx,
+            )
+            components.html(env_html, height=env_h + 115, scrolling=False)
+
+            st.markdown(
+                "<div style='font-size:13px; font-weight:700; color:#1e293b; margin:4px 0 4px 0;'>"
+                "☑️ 選擇顯示之全球 VIX 風險（波動率）指數（僅勾選項目顯示折線圖）：</div>",
+                unsafe_allow_html=True
+            )
+            # 副圖下方配置 10 個 Check Box（每列 5 個，共 2 列）
+            row1_items = VIX_ITEMS_META[:5]
+            row2_items = VIX_ITEMS_META[5:10]
+            for row_group in (row1_items, row2_items):
+                cols_cb = st.columns(5)
+                for col_box, item_meta in zip(cols_cb, row_group):
+                    with col_box:
+                        is_sup = bool(item_meta.get("supported", False))
+                        cb_lbl = (
+                            f"{item_meta['label']} ({item_meta['code']})"
+                            if is_sup else f"{item_meta['label']} ({item_meta['code']} 無免費源)"
+                        )
+                        st.checkbox(
+                            cb_lbl,
+                            key=f"env_vix_cb_{item_meta['key']}",
+                            disabled=(not is_sup),
+                        )
+
+            with st.expander("🔗 各風險指數官方／公開資料源網址一覽", expanded=False):
+                src_lines = []
+                for item_meta in VIX_ITEMS_META:
+                    note_txt = "" if item_meta.get("supported", False) else "（無免費官方歷史源，依約定留空不畫替代指標）"
+                    src_lines.append(
+                        f"- **{item_meta['label']}（`{item_meta['code']}`）** — {item_meta['full_name']}{note_txt}：[{item_meta['source_url']}]({item_meta['source_url']})"
+                    )
+                st.markdown("\n".join(src_lines))
 
         with tab_chip:
             chip_h = 760 if st.session_state.is_mobile_mode else 800
@@ -294,7 +350,6 @@ def render_stock_tab(
                 m1_thresh=st.session_state.m1_thresh,
                 m2_thresh=st.session_state.m2_thresh
             )
-            # 【修訂說明 2026-11-27】調高 iframe 預留高度至 chip_h + 235，確保手機折行後兩列資訊條完整呈現不被截斷
             components.html(chip_html, height=chip_h + 235, scrolling=False)
 
         is_gov_idx = is_tw_index_with_gov_brokers(pure_ticker)
@@ -315,8 +370,7 @@ def render_stock_tab(
 
             spinner_txt = (
                 "正在載入加權/櫃買八大官股買賣超統計與日況..."
-                if is_gov_idx else
-                "正在載入雲端與最新券商分點統計與逐日進出序列..."
+                if is_gov_idx else "正在載入雲端與最新券商分點統計與逐日進出序列..."
             )
             with st.spinner(spinner_txt):
                 if not is_gov_idx and end_date_label:
@@ -373,7 +427,8 @@ def render_stock_tab(
         btm_name_res = resolved_name if (resolved_name and resolved_name != pure_ticker) else get_stock_chinese_name(pure_ticker)
         btm_cur_label = next(
             (opt for opt in btm_options if opt.split()[0] == pure_ticker),
-            f"{pure_ticker} {btm_name_res}".strip() if (btm_name_res and btm_name_res != pure_ticker) else pure_ticker
+            f"{pure_ticker} {btm_name_res}".strip()
+            if (btm_name_res and btm_name_res != pure_ticker) else pure_ticker
         )
         if btm_cur_label not in btm_options:
             btm_options = [btm_cur_label] + btm_options
@@ -388,7 +443,6 @@ def render_stock_tab(
         except Exception:
             pass
         focus_name_display = btm_name_res if (btm_name_res and btm_name_res != pure_ticker) else pure_ticker
-
         st.markdown(
             f"<div style='font-size:13.5px; font-weight:700; color:#1e3a8a; margin-bottom:6px;'>"
             f"目前關注目標：{focus_name_display} {pure_ticker} ({focus_mkt})</div>",
@@ -429,4 +483,5 @@ def render_stock_tab(
         st.markdown("<div style='height: 54px;'></div>", unsafe_allow_html=True)
     else:
         st.error(f"無法取得 {st.session_state.stock_id} 的資料，請確認輸入的代號是否正確。")
+
 ## EOF app_stock_view.py
