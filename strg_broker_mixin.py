@@ -1,5 +1,5 @@
 """
-strg_broker_mixin.py - 券商分點統計/日況與大盤八大官股 SQLite 讀寫 Mixin 模組
+strg_broker_mixin.py - 券商分點統計/日況與大盤八大官股 SQLite 讀寫 Mixin 模組 
 (自 storage.py 依邏輯職責拆分，維持既有分點統計、關注日序列綁定與八大官股明細儲存讀取機制)
 版本: 202611242144
 """
