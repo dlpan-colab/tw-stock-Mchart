@@ -1,5 +1,5 @@
 """
-storage.py - 本地 SQLite 資料庫與股票歷史紀錄管理器（對外統一入口）
+storage.py - 本地 SQLite 資料庫與股票歷史紀錄管理器（對外統一入口） 
 (依邏輯職責拆分為 strg_cloud_names.py、strg_history_maint.py、strg_broker_mixin.py 與本核心檔案，維持 100% 向後相容匯出)
 版本: 202611270840
 """
