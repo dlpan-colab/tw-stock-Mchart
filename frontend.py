@@ -1,14 +1,14 @@
 """
 frontend.py - 前端 HTML/CSS 渲染模組（主圖、指標、環境指標、籌碼與分點總入口）
 (依邏輯職責拆分為 frnt_broker.py 與本主圖/指標/環境指標/籌碼渲染總入口，維持 100% 向後相容匯出)
-版本: 202611291525
+版本: 202611291615
 """
 
 import json
 import pandas as pd
 
 MODULE_NAME = "frontend"
-MODULE_VERSION = "202611291525"
+MODULE_VERSION = "202611291615"
 
 from frnt_broker import (
     COMMON_CSS,
@@ -21,7 +21,7 @@ from frnt_broker import (
 )
 
 
-def get_legend_html(version_tag: str = "202611291525") -> str:
+def get_legend_html(version_tag: str = "202611291615") -> str:
     """
     【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
     1. 修改目的：依需求縮減頂部圖例區塊，僅保留 `📌 圖例說明： ▲ 周轉≥10% ｜ ▼ 周轉≥20%` 單行顯示，
@@ -239,10 +239,9 @@ def get_tech_tab_html(fig_btm, df: pd.DataFrame, chart_id: str, tech_height: int
 def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env_height: int = 340, initial_disp_days: int = 20, initial_end_idx: int = None, weather_payload: dict = None) -> str:
     """
     【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
-    1. 修改目的：將「台北氣候變化」帶狀區移至 X 軸日期文字（如 `11月`）正下方（`yref='paper', y0=-0.185, y1=-0.068`），
-       加深氣候 Emoji 顏色與底色（`color:'#0f172a'`、`cliponaxis:false`、底色 `rgba(226,232,240,0.92)`），並將副圖名稱
-       `全球 VIX 風險（波動率）指數` 與 `台北氣候變化` 字體統一設為 `12px`（與資訊條 `全球VIX風險指數` 完全一致）。
-    2. 防呆防錯原因：設定 `cliponaxis:false` 避免負 `paper` 區間的氣候 Emoji 被軸框裁切，且雙軸（`yaxis` 與 `yaxis2`）動態縮放完整保留。
+    1. 修改目的：將「台北氣候變化」每日 Emoji 標記改為以 `layout.annotations`（`xref:'x', yref:'paper', y:-0.126`）渲染於 X 軸日期文字正下方之灰色帶狀區，
+       並於初始繪製及左右平移縮放（`plotly_relayout` / `MCHART_SYNC_XRANGE`）時即時同步更新可視區間內的氣候標記，徹底解決 `scatter(mode='text')` 在負座標被軸框裁切隱藏之問題。
+    2. 防呆防錯原因：移除多餘的 `yaxis3` 與 `scatter(mode='text')` 軌跡，僅針對目前可視區間（`r0 ~ r1`）產生氣候標記，兼顧流暢度與 Emoji 原色清晰度。
     """
     n_pts = len(df)
     end_idx = n_pts - 1 if initial_end_idx is None else initial_end_idx
@@ -298,6 +297,38 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
             var r2Out=(y2Min===Infinity)?[0,85]:[Math.max(0,y2Min-((y2Max>y2Min)?(y2Max-y2Min)*0.12:3.5)),y2Max+((y2Max>y2Min)?(y2Max-y2Min)*0.12:3.5)];
             return{y1:r1Out,y2:r2Out};
         }
+        function buildAnnotations(r0,r1){
+            var anns=[
+                {x:0.008,y:0.98,xref:'paper',yref:'y domain',xanchor:'left',yanchor:'top',
+                 text:'<b>全球 VIX 風險（波動率）指數</b>',
+                 font:{size:12,color:'#1e293b'},bgcolor:'rgba(255,255,255,0.88)',borderpad:2,showarrow:false}
+            ];
+            if(weatherEnabled){
+                anns.push({
+                    x:-0.008,y:-0.126,xref:'paper',yref:'paper',xanchor:'right',yanchor:'middle',
+                    text:'<b>台北氣候變化</b>',
+                    font:{size:12,color:'#0f172a'},bgcolor:'rgba(255,255,255,0.92)',borderpad:1,showarrow:false
+                });
+                if(weatherItems.length>0){
+                    var s=Math.max(0,Math.ceil(r0)),e=Math.min(totalPoints-1,Math.floor(r1));
+                    var span=Math.max(1,e-s+1);
+                    var step=span>90?Math.ceil(span/90):1;
+                    for(var i=s;i<=e;i+=step){
+                        var it=(i<weatherItems.length)?weatherItems[i]:null;
+                        var ic=(it&&it.icon)?String(it.icon):'';
+                        if(ic){
+                            anns.push({
+                                x:dates[i],y:-0.126,xref:'x',yref:'paper',xanchor:'center',yanchor:'middle',
+                                text:ic,
+                                font:{size:13,color:'#0f172a'},
+                                showarrow:false
+                            });
+                        }
+                    }
+                }
+            }
+            return anns;
+        }
         function renderInfo(idx){if(idx<0||idx>=totalPoints)return;
             var d=dates[idx];
             var parts=['<span class="tag-lbl"><b>'+d+'</b></span> <span class="tag-lbl"><b>全球VIX風險指數</b></span>'];
@@ -339,48 +370,16 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
                 hoverinfo:'none'
             });
         }
-        if(weatherEnabled&&weatherItems.length>0){
-            var wY=[],wTxt=[];
-            for(var j=0;j<dates.length;j++){
-                var it=(j<weatherItems.length)?weatherItems[j]:null;
-                var ic=(it&&it.icon)?String(it.icon):'';
-                wY.push(ic?-0.125:null);
-                wTxt.push(ic);
-            }
-            traces.push({
-                type:'scatter',
-                mode:'text',
-                x:dates,
-                y:wY,
-                yaxis:'y3',
-                text:wTxt,
-                textposition:'middle center',
-                textfont:{size:13,color:'#0f172a'},
-                cliponaxis:false,
-                name:'台北氣候變化',
-                hoverinfo:'none'
-            });
-        }
         var yb0=calcYBounds(currentR0,currentR1);
         var btmMargin=weatherEnabled?58:28;
         var shapesList=[
             {type:'line',xref:'paper',x0:0,x1:1,yref:'y',y0:20,y1:20,line:{color:'rgba(148,163,184,0.55)',width:1,dash:'dot'}},
             {type:'line',xref:'paper',x0:0,x1:1,yref:'y',y0:30,y1:30,line:{color:'rgba(239,68,68,0.50)',width:1,dash:'dot'}}
         ];
-        var annList=[
-            {x:0.008,y:0.98,xref:'paper',yref:'y domain',xanchor:'left',yanchor:'top',
-             text:'<b>全球 VIX 風險（波動率）指數</b>',
-             font:{size:12,color:'#1e293b'},bgcolor:'rgba(255,255,255,0.88)',borderpad:2,showarrow:false}
-        ];
         if(weatherEnabled){
             shapesList.push({
                 type:'rect',xref:'paper',x0:0,x1:1,yref:'paper',y0:-0.185,y1:-0.068,
                 fillcolor:'rgba(226,232,240,0.92)',line:{color:'rgba(148,163,184,0.95)',width:1}
-            });
-            annList.push({
-                x:-0.008,y:-0.126,xref:'paper',yref:'paper',xanchor:'right',yanchor:'middle',
-                text:'<b>台北氣候變化</b>',
-                font:{size:12,color:'#0f172a'},bgcolor:'rgba(255,255,255,0.92)',borderpad:1,showarrow:false
             });
         }
         var layout={
@@ -420,18 +419,8 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
                 zeroline:false,
                 showspikes:false
             },
-            yaxis3:{
-                title:{text:''},
-                domain:[0.0,1.0],
-                range:[0,1],
-                fixedrange:true,
-                showticklabels:false,
-                showgrid:false,
-                zeroline:false,
-                showspikes:false
-            },
             shapes:shapesList,
-            annotations:annList
+            annotations:buildAnnotations(currentR0,currentR1)
         };
         Plotly.newPlot(elEnv,traces,layout,PLOTLY_LOCKED_CFG).then(function(){
             renderInfo(initEnd);
@@ -453,14 +442,14 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
                 currentR0=r0;currentR1=r1;
                 var yb=calcYBounds(r0,r1);
                 broadcastToSiblings({type:'MCHART_SYNC_XRANGE',r0:r0,r1:r1});
-                Plotly.relayout(elEnv,{'xaxis.range':[r0,r1],'yaxis.range':yb.y1,'yaxis2.range':yb.y2}).finally(function(){setTimeout(function(){isUpdating=false;},8);});
+                Plotly.relayout(elEnv,{'xaxis.range':[r0,r1],'yaxis.range':yb.y1,'yaxis2.range':yb.y2,'annotations':buildAnnotations(r0,r1)}).finally(function(){setTimeout(function(){isUpdating=false;},8);});
             });
             window.addEventListener('message',function(ev){
                 var msg=ev.data||{};
                 if(msg.type==='MCHART_SYNC_XRANGE'&&!isUpdating){
                     isUpdating=true;currentR0=msg.r0;currentR1=msg.r1;
                     var yb=calcYBounds(currentR0,currentR1);
-                    Plotly.relayout(elEnv,{'xaxis.range':[currentR0,currentR1],'yaxis.range':yb.y1,'yaxis2.range':yb.y2}).finally(function(){setTimeout(function(){isUpdating=false;},8);});
+                    Plotly.relayout(elEnv,{'xaxis.range':[currentR0,currentR1],'yaxis.range':yb.y1,'yaxis2.range':yb.y2,'annotations':buildAnnotations(currentR0,currentR1)}).finally(function(){setTimeout(function(){isUpdating=false;},8);});
                 }else if(msg.type==='MCHART_SYNC_FOCUS'){
                     if(msg.showLine&&msg.idx>=0){
                         renderInfo(msg.idx);
