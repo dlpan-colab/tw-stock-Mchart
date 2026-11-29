@@ -1,13 +1,14 @@
 """
 frontend.py - 前端 HTML/CSS 渲染模組（主圖、指標、環境指標、籌碼與分點總入口）
 (依邏輯職責拆分為 frnt_broker.py 與本主圖/指標/環境指標/籌碼渲染總入口，維持 100% 向後相容匯出)
-版本: 202611291200
+版本: 202611291245
 """
+
 import json
 import pandas as pd
 
 MODULE_NAME = "frontend"
-MODULE_VERSION = "202611291200"
+MODULE_VERSION = "202611291245"
 
 from frnt_broker import (
     COMMON_CSS,
@@ -20,7 +21,7 @@ from frnt_broker import (
 )
 
 
-def get_legend_html(version_tag: str = "202611291200") -> str:
+def get_legend_html(version_tag: str = "202611291245") -> str:
     """
     【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
     1. 修改目的：依需求縮減頂部圖例區塊，僅保留 `📌 圖例說明： ▲ 周轉≥10% ｜ ▼ 周轉≥20%` 單行顯示，
@@ -56,8 +57,7 @@ function fmtDiff(v,d){if(v===null||v===undefined||isNaN(v))return'-';var n=Numbe
 """
 
 
-def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int = 270,
-                       initial_disp_days: int = 20, initial_end_idx: int = None) -> str:
+def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int = 270, initial_disp_days: int = 20, initial_end_idx: int = None) -> str:
     n_pts = len(df)
     end_idx = n_pts - 1 if initial_end_idx is None else initial_end_idx
     dates_list = _extract_dates_list(df)
@@ -75,75 +75,75 @@ def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int
     </div>
     <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
     <script>(function(){__HELPERS__
-    var pTop=__P_TOP__,dates=__DATES__,opens=__OPENS__,highs=__HIGHS__,lows=__LOWS__,closes=__CLOSES__,vols=__VOLS__;
-    var ma5s=__MA5S__,ma20s=__MA20S__,ma60s=__MA60S__,turnovers=__TURNOVERS__;
-    var totalPoints=dates.length,initEnd=__INIT_END__,targetDays=Number(__DISP_DAYS__)||20;
-    var currentR0=Math.max(0,initEnd-targetDays+1)-0.5,currentR1=initEnd+0.5,isUpdating=false;
-    var rootEl=document.getElementById('__CID___root'),elTop=document.getElementById('__CID___top'),info1=document.getElementById('__CID___info1');
-    var lineX=document.getElementById('__CID___line_x'),lineY=document.getElementById('__CID___line_y');
-    bindNoLongPress(elTop);
-    function pushTopH(){if(!rootEl)return;
-        var h=Math.ceil(rootEl.scrollHeight)+8;
-        if(window.parent&&window.parent!==window){window.parent.postMessage({isStreamlitMessage:true,type:"streamlit:setFrameHeight",height:h},"*");
-        }
-    }
-    function calcBounds(r0,r1){var s=Math.max(0,Math.floor(r0)),e=Math.min(totalPoints-1,Math.ceil(r1)),pMin=Infinity,pMax=-Infinity,vMax=0;
-        for(var i=s;i<=e;i++){var h=Number(highs[i]),l=Number(lows[i]);
-            if(!isNaN(h)&&h>0)pMax=Math.max(pMax,h);if(!isNaN(l)&&l>0)pMin=Math.min(pMin,l);
-            [ma5s[i],ma20s[i],ma60s[i]].forEach(function(m){var v=Number(m);if(!isNaN(v)&&v>0){pMax=Math.max(pMax,v);pMin=Math.min(pMin,v);}});
-            var vol=Number(vols[i]);if(!isNaN(vol)&&vol>0)vMax=Math.max(vMax,vol);
-        }
-        if(pMin===Infinity){pMin=0;pMax=100;}
-        var pad=(pMax>pMin)?(pMax-pMin)*0.10:2.0;
-        var vTop=vMax>0?vMax*1.25:1000;
-        var vBot=vMax>0?-vMax*0.06:-50;
-        return{p:[pMin-pad,pMax+pad],v:[vBot,vTop]};
-    }
-    function renderInfo(idx){if(idx<0||idx>=totalPoints)return;
-        var d=dates[idx],c=closes[idx],o=opens[idx],h=highs[idx],l=lows[idx],prev=idx>0?closes[idx-1]:o;
-        var diff=c-prev,pct=prev?(diff/prev*100):0,cls=diff>0?'val-up':(diff<0?'val-dn':'');
-        info1.innerHTML='<span class="tag-lbl"><b>'+d+'</b></span>開:<span class="'+(o>prev?'val-up':(o<prev?'val-dn':''))+'">'+fmtNum(o)+'</span> 高:<span class="'+(h>prev?'val-up':(h<prev?'val-dn':''))+'">'+fmtNum(h)+'</span> 低:<span class="'+(l>prev?'val-up':(l<prev?'val-dn':''))+'">'+fmtNum(l)+'</span> 收:<span class="'+cls+'">'+fmtNum(c)+' ('+(diff>0?'+':'')+fmtNum(diff)+', '+(pct>0?'+':'')+fmtNum(pct)+'%)</span> 量:'+fmtNum(vols[idx],0)+'張 <span class="tag-lbl"><b>換手:'+fmtNum(turnovers[idx])+'%</b></span> MA5:'+fmtNum(ma5s[idx])+' MA20:'+fmtNum(ma20s[idx])+' MA60:'+fmtNum(ma60s[idx]);
-        pushTopH();
-    }
-    var b0=calcBounds(currentR0,currentR1);
-    pTop.layout.height=Number(__TOP_H__)||296;
-    pTop.layout.xaxis.range=[currentR0,currentR1];if(pTop.layout.xaxis2)pTop.layout.xaxis2.range=[currentR0,currentR1];
-    pTop.layout.yaxis.range=b0.p;if(pTop.layout.yaxis2){pTop.layout.yaxis2.range=b0.v;pTop.layout.yaxis2.tick0=0;}
-    Plotly.newPlot(elTop,pTop.data,pTop.layout,PLOTLY_LOCKED_CFG).then(function(){renderInfo(initEnd);pushTopH();
-        if(typeof ResizeObserver!=='undefined'&&rootEl){var rzTimer=null;
-            new ResizeObserver(function(){pushTopH();
-                clearTimeout(rzTimer);
-                rzTimer=setTimeout(function(){if(elTop&&elTop._fullLayout)Plotly.Plots.resize(elTop);},50);
-            }).observe(rootEl);
-        }
-        elTop.on('plotly_relayout',function(ed){if(isUpdating)return;
-            var r0=ed['xaxis.range[0]']??ed['xaxis2.range[0]']??(ed['xaxis.range']?ed['xaxis.range'][0]:null);
-            var r1=ed['xaxis.range[1]']??ed['xaxis2.range[1]']??(ed['xaxis.range']?ed['xaxis.range'][1]:null);
-            if(r0===null||r1===null||(Math.abs(r0-currentR0)<0.001&&Math.abs(r1-currentR1)<0.001))return;
-            isUpdating=true;var span=r1-r0,maxB=(totalPoints-1)+0.5;
-            if(r1>maxB){r1=maxB;r0=r1-span;}currentR0=r0;currentR1=r1;
-            var vb=calcBounds(r0,r1);broadcastToSiblings({type:'MCHART_SYNC_XRANGE',r0:r0,r1:r1});
-            Plotly.relayout(elTop,{'xaxis.range':[r0,r1],'xaxis2.range':[r0,r1],'yaxis.range':vb.p,'yaxis2.range':vb.v}).finally(function(){setTimeout(function(){isUpdating=false;},8);});
-        });
-        window.addEventListener('message',function(ev){var msg=ev.data||{};
-            if(msg.type==='MCHART_SYNC_XRANGE'&&!isUpdating){isUpdating=true;currentR0=msg.r0;currentR1=msg.r1;var vb=calcBounds(currentR0,currentR1);
-                Plotly.relayout(elTop,{'xaxis.range':[currentR0,currentR1],'xaxis2.range':[currentR0,currentR1],'yaxis.range':vb.p,'yaxis2.range':vb.v}).finally(function(){setTimeout(function(){isUpdating=false;},8);});
-            }else if(msg.type==='MCHART_SYNC_FOCUS'&&msg.idx>=0)renderInfo(msg.idx);
-        });
-        function onMove(e){var cx=(e.touches&&e.touches.length>0)?e.touches[0].clientX:e.clientX;if(cx===undefined)return;
-            var rect=elTop.getBoundingClientRect(),relX=cx-rect.left,xa=elTop._fullLayout?elTop._fullLayout.xaxis:null,ya=elTop._fullLayout?elTop._fullLayout.yaxis:null;
-            if(!xa||typeof xa.p2c!=='function')return;
-            var pL=xa._offset??80,pLen=xa._length??(rect.width-pL-15);if(relX<pL||relX>pL+pLen)return;
-            var idx=Math.round(xa.p2c(relX-pL));
-            if(idx>=0&&idx<totalPoints){renderInfo(idx);lineX.style.left=(xa.c2p(idx)+pL)+'px';lineX.style.display='block';
-                if(ya&&typeof ya.c2p==='function'&&closes[idx]!=null){lineY.style.top=(ya.c2p(closes[idx])+(ya._offset||0))+'px';lineY.style.display='block';}
-                broadcastToSiblings({type:'MCHART_SYNC_FOCUS',idx:idx,showLine:true});
+        var pTop=__P_TOP__,dates=__DATES__,opens=__OPENS__,highs=__HIGHS__,lows=__LOWS__,closes=__CLOSES__,vols=__VOLS__;
+        var ma5s=__MA5S__,ma20s=__MA20S__,ma60s=__MA60S__,turnovers=__TURNOVERS__;
+        var totalPoints=dates.length,initEnd=__INIT_END__,targetDays=Number(__DISP_DAYS__)||20;
+        var currentR0=Math.max(0,initEnd-targetDays+1)-0.5,currentR1=initEnd+0.5,isUpdating=false;
+        var rootEl=document.getElementById('__CID___root'),elTop=document.getElementById('__CID___top'),info1=document.getElementById('__CID___info1');
+        var lineX=document.getElementById('__CID___line_x'),lineY=document.getElementById('__CID___line_y');
+        bindNoLongPress(elTop);
+        function pushTopH(){if(!rootEl)return;
+            var h=Math.ceil(rootEl.scrollHeight)+8;
+            if(window.parent&&window.parent!==window){window.parent.postMessage({isStreamlitMessage:true,type:"streamlit:setFrameHeight",height:h},"*");
             }
         }
-        function onLeave(){lineX.style.display='none';lineY.style.display='none';broadcastToSiblings({type:'MCHART_SYNC_FOCUS',idx:-1,showLine:false});}
-        elTop.addEventListener('mousemove',onMove);elTop.addEventListener('touchmove',onMove,{passive:true});
-        elTop.addEventListener('touchstart',onMove,{passive:true});elTop.addEventListener('mouseleave',onLeave);
-    });
+        function calcBounds(r0,r1){var s=Math.max(0,Math.floor(r0)),e=Math.min(totalPoints-1,Math.ceil(r1)),pMin=Infinity,pMax=-Infinity,vMax=0;
+            for(var i=s;i<=e;i++){var h=Number(highs[i]),l=Number(lows[i]);
+                if(!isNaN(h)&&h>0)pMax=Math.max(pMax,h);if(!isNaN(l)&&l>0)pMin=Math.min(pMin,l);
+                [ma5s[i],ma20s[i],ma60s[i]].forEach(function(m){var v=Number(m);if(!isNaN(v)&&v>0){pMax=Math.max(pMax,v);pMin=Math.min(pMin,v);}});
+                var vol=Number(vols[i]);if(!isNaN(vol)&&vol>0)vMax=Math.max(vMax,vol);
+            }
+            if(pMin===Infinity){pMin=0;pMax=100;}
+            var pad=(pMax>pMin)?(pMax-pMin)*0.10:2.0;
+            var vTop=vMax>0?vMax*1.25:1000;
+            var vBot=vMax>0?-vMax*0.06:-50;
+            return{p:[pMin-pad,pMax+pad],v:[vBot,vTop]};
+        }
+        function renderInfo(idx){if(idx<0||idx>=totalPoints)return;
+            var d=dates[idx],c=closes[idx],o=opens[idx],h=highs[idx],l=lows[idx],prev=idx>0?closes[idx-1]:o;
+            var diff=c-prev,pct=prev?(diff/prev*100):0,cls=diff>0?'val-up':(diff<0?'val-dn':'');
+            info1.innerHTML='<span class="tag-lbl"><b>'+d+'</b></span>開:<span class="'+(o>prev?'val-up':(o<prev?'val-dn':''))+'">'+fmtNum(o)+'</span> 高:<span class="'+(h>prev?'val-up':(h<prev?'val-dn':''))+'">'+fmtNum(h)+'</span> 低:<span class="'+(l>prev?'val-up':(l<prev?'val-dn':''))+'">'+fmtNum(l)+'</span> 收:<span class="'+cls+'">'+fmtNum(c)+' ('+(diff>0?'+':'')+fmtNum(diff)+', '+(pct>0?'+':'')+fmtNum(pct)+'%)</span> 量:'+fmtNum(vols[idx],0)+'張 <span class="tag-lbl"><b>換手:'+fmtNum(turnovers[idx])+'%</b></span> MA5:'+fmtNum(ma5s[idx])+' MA20:'+fmtNum(ma20s[idx])+' MA60:'+fmtNum(ma60s[idx]);
+            pushTopH();
+        }
+        var b0=calcBounds(currentR0,currentR1);
+        pTop.layout.height=Number(__TOP_H__)||296;
+        pTop.layout.xaxis.range=[currentR0,currentR1];if(pTop.layout.xaxis2)pTop.layout.xaxis2.range=[currentR0,currentR1];
+        pTop.layout.yaxis.range=b0.p;if(pTop.layout.yaxis2){pTop.layout.yaxis2.range=b0.v;pTop.layout.yaxis2.tick0=0;}
+        Plotly.newPlot(elTop,pTop.data,pTop.layout,PLOTLY_LOCKED_CFG).then(function(){renderInfo(initEnd);pushTopH();
+            if(typeof ResizeObserver!=='undefined'&&rootEl){var rzTimer=null;
+                new ResizeObserver(function(){pushTopH();
+                    clearTimeout(rzTimer);
+                    rzTimer=setTimeout(function(){if(elTop&&elTop._fullLayout)Plotly.Plots.resize(elTop);},50);
+                }).observe(rootEl);
+            }
+            elTop.on('plotly_relayout',function(ed){if(isUpdating)return;
+                var r0=ed['xaxis.range[0]']??ed['xaxis2.range[0]']??(ed['xaxis.range']?ed['xaxis.range'][0]:null);
+                var r1=ed['xaxis.range[1]']??ed['xaxis2.range[1]']??(ed['xaxis.range']?ed['xaxis.range'][1]:null);
+                if(r0===null||r1===null||(Math.abs(r0-currentR0)<0.001&&Math.abs(r1-currentR1)<0.001))return;
+                isUpdating=true;var span=r1-r0,maxB=(totalPoints-1)+0.5;
+                if(r1>maxB){r1=maxB;r0=r1-span;}currentR0=r0;currentR1=r1;
+                var vb=calcBounds(r0,r1);broadcastToSiblings({type:'MCHART_SYNC_XRANGE',r0:r0,r1:r1});
+                Plotly.relayout(elTop,{'xaxis.range':[r0,r1],'xaxis2.range':[r0,r1],'yaxis.range':vb.p,'yaxis2.range':vb.v}).finally(function(){setTimeout(function(){isUpdating=false;},8);});
+            });
+            window.addEventListener('message',function(ev){var msg=ev.data||{};
+                if(msg.type==='MCHART_SYNC_XRANGE'&&!isUpdating){isUpdating=true;currentR0=msg.r0;currentR1=msg.r1;var vb=calcBounds(currentR0,currentR1);
+                    Plotly.relayout(elTop,{'xaxis.range':[currentR0,currentR1],'xaxis2.range':[currentR0,currentR1],'yaxis.range':vb.p,'yaxis2.range':vb.v}).finally(function(){setTimeout(function(){isUpdating=false;},8);});
+                }else if(msg.type==='MCHART_SYNC_FOCUS'&&msg.idx>=0)renderInfo(msg.idx);
+            });
+            function onMove(e){var cx=(e.touches&&e.touches.length>0)?e.touches[0].clientX:e.clientX;if(cx===undefined)return;
+                var rect=elTop.getBoundingClientRect(),relX=cx-rect.left,xa=elTop._fullLayout?elTop._fullLayout.xaxis:null,ya=elTop._fullLayout?elTop._fullLayout.yaxis:null;
+                if(!xa||typeof xa.p2c!=='function')return;
+                var pL=xa._offset??80,pLen=xa._length??(rect.width-pL-15);if(relX<pL||relX>pL+pLen)return;
+                var idx=Math.round(xa.p2c(relX-pL));
+                if(idx>=0&&idx<totalPoints){renderInfo(idx);lineX.style.left=(xa.c2p(idx)+pL)+'px';lineX.style.display='block';
+                    if(ya&&typeof ya.c2p==='function'&&closes[idx]!=null){lineY.style.top=(ya.c2p(closes[idx])+(ya._offset||0))+'px';lineY.style.display='block';}
+                    broadcastToSiblings({type:'MCHART_SYNC_FOCUS',idx:idx,showLine:true});
+                }
+            }
+            function onLeave(){lineX.style.display='none';lineY.style.display='none';broadcastToSiblings({type:'MCHART_SYNC_FOCUS',idx:-1,showLine:false});}
+            elTop.addEventListener('mousemove',onMove);elTop.addEventListener('touchmove',onMove,{passive:true});
+            elTop.addEventListener('touchstart',onMove,{passive:true});elTop.addEventListener('mouseleave',onLeave);
+        });
     })();</script>"""
     return (tpl.replace("__CID__", chart_id).replace("__HELPERS__", SHARED_JS_HELPERS).replace("__TOP_H__", str(top_height))
             .replace("__P_TOP__", fig_top.to_json()).replace("__DATES__", json.dumps(dates_list))
@@ -158,8 +158,7 @@ def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int
             )
 
 
-def get_tech_tab_html(fig_btm, df: pd.DataFrame, chart_id: str, tech_height: int = 540,
-                      initial_disp_days: int = 20, initial_end_idx: int = None) -> str:
+def get_tech_tab_html(fig_btm, df: pd.DataFrame, chart_id: str, tech_height: int = 540, initial_disp_days: int = 20, initial_end_idx: int = None) -> str:
     """
     【修訂說明 2026-11-26】【修改目的與防呆防錯原因】：
     1. 修改目的：於指標圖表容器（`#__CID___tech`）下方複製渲染一份底部資訊條（`#__CID___info_tech_btm`），
@@ -179,47 +178,46 @@ def get_tech_tab_html(fig_btm, df: pd.DataFrame, chart_id: str, tech_height: int
     </div>
     <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
     <script>(function(){__HELPERS__
-    var pTech=__P_TECH__,dates=__DATES__,ks=__KS__,ds=__DS__,difs=__DIFS__,macds=__MACDS__,oscs=__OSCS__,obvs=__OBVS__,obvMas=__OBVMAS__;
-    var bias20s=__BIAS20__,bias120s=__BIAS120__,bias240s=__BIAS240__,bias1200s=__BIAS1200__;
-    var totalPoints=dates.length,initEnd=__INIT_END__,targetDays=Number(__DISP_DAYS__)||20;
-    var currentR0=Math.max(0,initEnd-targetDays+1)-0.5,currentR1=initEnd+0.5,isUpdating=false;
-    var elTech=document.getElementById('__CID___tech'),infoTech=document.getElementById('__CID___info_tech'),infoTechBtm=document.getElementById('__CID___info_tech_btm'),lineTech=document.getElementById('__CID___line_tech');
-    bindNoLongPress(elTech);
-    function renderInfo(idx){if(idx<0||idx>=totalPoints)return;
-        var d=dates[idx],oscClass=oscs[idx]>0?'val-up':(oscs[idx]<0?'val-dn':'');
-        var htmlStr='<div><span class="tag-lbl"><b>'+d+'</b></span> <span class="tag-lbl"><b>KD(9)</b></span><span style="color:#e74c3c;">K:'+fmtNum(ks[idx],1)+'</span> <span style="color:#3498db;">D:'+fmtNum(ds[idx],1)+'</span> | <span class="tag-lbl"><b>OBV</b></span><span style="color:#16a085;">OBV:'+fmtNum(obvs[idx],0)+'</span> <span style="color:#8e44ad;">MA20:'+fmtNum(obvMas[idx],0)+'</span></div><div><span class="tag-lbl"><b>MACD('+d+')</b></span><span style="color:#f39c12;">DIF:'+fmtNum(difs[idx])+'</span> <span style="color:#2980b9;">MACD:'+fmtNum(macds[idx])+'</span> OSC:<span class="'+oscClass+'">'+fmtNum(oscs[idx])+'</span> | <span class="tag-lbl"><b>乖離率</b></span><span style="color:#e67e22;">20日:</span>'+fmtBias(bias20s[idx])+' <span style="color:#2980b9;">120日:</span>'+fmtBias(bias120s[idx])+' <span style="color:#8e44ad;">240日:</span>'+fmtBias(bias240s[idx])+' <span style="color:#e74c3c;">1200日:</span>'+fmtBias(bias1200s[idx])+'</div>';
-        if(infoTech)infoTech.innerHTML=htmlStr;
-        if(infoTechBtm)infoTechBtm.innerHTML=htmlStr;
-    }
-    for(var r=1;r<=4;r++){var kt=r===1?'xaxis':'xaxis'+r;if(pTech.layout&&pTech.layout[kt])pTech.layout[kt].range=[currentR0,currentR1];}
-    Plotly.newPlot(elTech,pTech.data,pTech.layout,PLOTLY_LOCKED_CFG).then(function(){renderInfo(initEnd);
-        elTech.on('plotly_relayout',function(ed){if(isUpdating)return;var r0=null,r1=null;
-            for(var k=1;k<=4;k++){var p=k===1?'xaxis':'xaxis'+k;if(ed[p+'.range[0]']!==undefined)r0=ed[p+'.range[0]'];if(ed[p+'.range[1]']!==undefined)r1=ed[p+'.range[1]'];}
-            if(r0===null||r1===null||(Math.abs(r0-currentR0)<0.001&&Math.abs(r1-currentR1)<0.001))return;
-            isUpdating=true;var span=r1-r0,maxB=(totalPoints-1)+0.5;
-            if(r1>maxB){r1=maxB;r0=r1-span;}currentR0=r0;currentR1=r1;
-            var upd={};for(var i=1;i<=4;i++)upd[(i===1?'xaxis':'xaxis'+i)+'.range']=[r0,r1];
-            broadcastToSiblings({type:'MCHART_SYNC_XRANGE',r0:r0,r1:r1});
-            Plotly.relayout(elTech,upd).finally(function(){setTimeout(function(){isUpdating=false;},8);});
-        });
-        window.addEventListener('message',function(ev){var msg=ev.data||{};
-            if(msg.type==='MCHART_SYNC_XRANGE'&&!isUpdating){isUpdating=true;currentR0=msg.r0;currentR1=msg.r1;
-                var upd={};for(var i=1;i<=4;i++)upd[(i===1?'xaxis':'xaxis'+i)+'.range']=[currentR0,currentR1];
-                Plotly.relayout(elTech,upd).finally(function(){setTimeout(function(){isUpdating=false;},8);});
-            }else if(msg.type==='MCHART_SYNC_FOCUS'){if(msg.showLine&&msg.idx>=0){renderInfo(msg.idx);var xa=elTech._fullLayout?elTech._fullLayout.xaxis:null;if(xa&&typeof xa.c2p==='function'){lineTech.style.left=(xa.c2p(msg.idx)+(xa._offset||80))+'px';lineTech.style.display='block';}}
-                else lineTech.style.display='none';
-            }
-        });
-        function onMove(e){var cx=(e.touches&&e.touches.length>0)?e.touches[0].clientX:e.clientX;if(cx===undefined)return;
-            var rect=elTech.getBoundingClientRect(),relX=cx-rect.left,xa=elTech._fullLayout?elTech._fullLayout.xaxis:null;
-            if(!xa||typeof xa.p2c!=='function')return;var pL=xa._offset??80,pLen=xa._length??(rect.width-pL-15);if(relX<pL||relX>pL+pLen)return;
-            var idx=Math.round(xa.p2c(relX-pL));
-            if(idx>=0&&idx<totalPoints){renderInfo(idx);lineTech.style.left=(xa.c2p(idx)+pL)+'px';lineTech.style.display='block';broadcastToSiblings({type:'MCHART_SYNC_FOCUS',idx:idx,showLine:true});}
+        var pTech=__P_TECH__,dates=__DATES__,ks=__KS__,ds=__DS__,difs=__DIFS__,macds=__MACDS__,oscs=__OSCS__,obvs=__OBVS__,obvMas=__OBVMAS__;
+        var bias20s=__BIAS20__,bias120s=__BIAS120__,bias240s=__BIAS240__,bias1200s=__BIAS1200__;
+        var totalPoints=dates.length,initEnd=__INIT_END__,targetDays=Number(__DISP_DAYS__)||20;
+        var currentR0=Math.max(0,initEnd-targetDays+1)-0.5,currentR1=initEnd+0.5,isUpdating=false;
+        var elTech=document.getElementById('__CID___tech'),infoTech=document.getElementById('__CID___info_tech'),infoTechBtm=document.getElementById('__CID___info_tech_btm'),lineTech=document.getElementById('__CID___line_tech');
+        bindNoLongPress(elTech);
+        function renderInfo(idx){if(idx<0||idx>=totalPoints)return;
+            var d=dates[idx],oscClass=oscs[idx]>0?'val-up':(oscs[idx]<0?'val-dn':'');
+            var htmlStr='<div><span class="tag-lbl"><b>'+d+'</b></span> <span class="tag-lbl"><b>KD(9)</b></span><span style="color:#e74c3c;">K:'+fmtNum(ks[idx],1)+'</span> <span style="color:#3498db;">D:'+fmtNum(ds[idx],1)+'</span> | <span class="tag-lbl"><b>OBV</b></span><span style="color:#16a085;">OBV:'+fmtNum(obvs[idx],0)+'</span> <span style="color:#8e44ad;">MA20:'+fmtNum(obvMas[idx],0)+'</span></div><div><span class="tag-lbl"><b>MACD('+d+')</b></span><span style="color:#f39c12;">DIF:'+fmtNum(difs[idx])+'</span> <span style="color:#2980b9;">MACD:'+fmtNum(macds[idx])+'</span> OSC:<span class="'+oscClass+'">'+fmtNum(oscs[idx])+'</span> | <span class="tag-lbl"><b>乖離率</b></span><span style="color:#e67e22;">20日:</span>'+fmtBias(bias20s[idx])+' <span style="color:#2980b9;">120日:</span>'+fmtBias(bias120s[idx])+' <span style="color:#8e44ad;">240日:</span>'+fmtBias(bias240s[idx])+' <span style="color:#e74c3c;">1200日:</span>'+fmtBias(bias1200s[idx])+'</div>';
+            if(infoTech)infoTech.innerHTML=htmlStr;
+            if(infoTechBtm)infoTechBtm.innerHTML=htmlStr;
         }
-        function onLeave(){lineTech.style.display='none';broadcastToSiblings({type:'MCHART_SYNC_FOCUS',idx:-1,showLine:false});}
-        elTech.addEventListener('mousemove',onMove);elTech.addEventListener('touchmove',onMove,{passive:true});
-        elTech.addEventListener('touchstart',onMove,{passive:true});elTech.addEventListener('mouseleave',onLeave);
-    });
+        for(var r=1;r<=4;r++){var kt=r===1?'xaxis':'xaxis'+r;if(pTech.layout&&pTech.layout[kt])pTech.layout[kt].range=[currentR0,currentR1];}
+        Plotly.newPlot(elTech,pTech.data,pTech.layout,PLOTLY_LOCKED_CFG).then(function(){renderInfo(initEnd);
+            elTech.on('plotly_relayout',function(ed){if(isUpdating)return;var r0=null,r1=null;
+                for(var k=1;k<=4;k++){var p=k===1?'xaxis':'xaxis'+k;if(ed[p+'.range[0]']!==undefined)r0=ed[p+'.range[0]'];if(ed[p+'.range[1]']!==undefined)r1=ed[p+'.range[1]'];}
+                if(r0===null||r1===null||(Math.abs(r0-currentR0)<0.001&&Math.abs(r1-currentR1)<0.001))return;
+                isUpdating=true;var span=r1-r0,maxB=(totalPoints-1)+0.5;
+                if(r1>maxB){r1=maxB;r0=r1-span;}currentR0=r0;currentR1=r1;
+                var upd={};for(var i=1;i<=4;i++)upd[(i===1?'xaxis':'xaxis'+i)+'.range']=[r0,r1];
+                broadcastToSiblings({type:'MCHART_SYNC_XRANGE',r0:r0,r1:r1});
+                Plotly.relayout(elTech,upd).finally(function(){setTimeout(function(){isUpdating=false;},8);});
+            });
+            window.addEventListener('message',function(ev){var msg=ev.data||{};
+                if(msg.type==='MCHART_SYNC_XRANGE'&&!isUpdating){isUpdating=true;currentR0=msg.r0;currentR1=msg.r1;
+                    var upd={};for(var i=1;i<=4;i++)upd[(i===1?'xaxis':'xaxis'+i)+'.range']=[currentR0,currentR1];
+                    Plotly.relayout(elTech,upd).finally(function(){setTimeout(function(){isUpdating=false;},8);});
+                }else if(msg.type==='MCHART_SYNC_FOCUS'){if(msg.showLine&&msg.idx>=0){renderInfo(msg.idx);var xa=elTech._fullLayout?elTech._fullLayout.xaxis:null;if(xa&&typeof xa.c2p==='function'){lineTech.style.left=(xa.c2p(msg.idx)+(xa._offset||80))+'px';lineTech.style.display='block';}} else lineTech.style.display='none';
+                }
+            });
+            function onMove(e){var cx=(e.touches&&e.touches.length>0)?e.touches[0].clientX:e.clientX;if(cx===undefined)return;
+                var rect=elTech.getBoundingClientRect(),relX=cx-rect.left,xa=elTech._fullLayout?elTech._fullLayout.xaxis:null;
+                if(!xa||typeof xa.p2c!=='function')return;var pL=xa._offset??80,pLen=xa._length??(rect.width-pL-15);if(relX<pL||relX>pL+pLen)return;
+                var idx=Math.round(xa.p2c(relX-pL));
+                if(idx>=0&&idx<totalPoints){renderInfo(idx);lineTech.style.left=(xa.c2p(idx)+pL)+'px';lineTech.style.display='block';broadcastToSiblings({type:'MCHART_SYNC_FOCUS',idx:idx,showLine:true});}
+            }
+            function onLeave(){lineTech.style.display='none';broadcastToSiblings({type:'MCHART_SYNC_FOCUS',idx:-1,showLine:false});}
+            elTech.addEventListener('mousemove',onMove);elTech.addEventListener('touchmove',onMove,{passive:true});
+            elTech.addEventListener('touchstart',onMove,{passive:true});elTech.addEventListener('mouseleave',onLeave);
+        });
     })();</script>"""
     return (tpl.replace("__CID__", chart_id).replace("__HELPERS__", SHARED_JS_HELPERS).replace("__TECH_H__", str(tech_height))
             .replace("__P_TECH__", fig_tech.to_json()).replace("__DATES__", json.dumps(dates_list))
@@ -238,13 +236,13 @@ def get_tech_tab_html(fig_btm, df: pd.DataFrame, chart_id: str, tech_height: int
             )
 
 
-def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env_height: int = 340,
-                         initial_disp_days: int = 20, initial_end_idx: int = None) -> str:
+def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env_height: int = 340, initial_disp_days: int = 20, initial_end_idx: int = None) -> str:
     """
-    【新增說明 2026-11-29】【修改目的與防呆防錯原因】：
-    1. 修改目的：渲染「🌍 環境指標」次頁籤之全球 VIX 風險指數折線副圖（僅繪製使用者勾選之項目），
-       並透過 `MCHART_SYNC_XRANGE` 與 `MCHART_SYNC_FOCUS` 與主圖 K 線關注交易日及左右平移完全同步。
-    2. 防呆防錯原因：隨可視 X 軸區間自動計算 Y 軸上下界，並於隐藏頁籤首次顯示時透過 ResizeObserver 自動重繪，避免手機版寬度裁切。
+    【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
+    1. 修改目的：將波動度較高之「費半（`sox_vix` / `VXSMH`）」與「石油（`oil_vix` / `^OVX`）」指定使用右側隱藏次座標軸（`yaxis2`，不顯示刻度與格線），
+       其餘波動率指數（道瓊、納斯達克、S&P、日經、黃金，最大值皆在 50 以下）使用左側主座標軸（`yaxis`）。
+    2. 防呆防錯原因：`calcYBounds(r0, r1)` 分別獨立計算主座標（`y1`）與次座標（`y2`）在可視 X 軸區間內有勾選折線之極值並同步更新雙軸範圍，
+       避免高波動指數壓扁其餘曲線，同時維持左側主座標乾淨刻度。
     """
     n_pts = len(df)
     end_idx = n_pts - 1 if initial_end_idx is None else initial_end_idx
@@ -268,171 +266,179 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
     </div>
     <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
     <script>(function(){__HELPERS__
-    var dates=__DATES__,seriesList=__SERIES_JSON__,tickVals=__TICK_VALS__,tickTexts=__TICK_TEXTS__;
-    var totalPoints=dates.length,initEnd=__INIT_END__,targetDays=Number(__DISP_DAYS__)||20;
-    var currentR0=Math.max(0,initEnd-targetDays+1)-0.5,currentR1=initEnd+0.5,isUpdating=false;
-    var rootEl=document.getElementById('__CID___env_root'),elEnv=document.getElementById('__CID___env');
-    var infoEnv=document.getElementById('__CID___info_env'),infoEnvBtm=document.getElementById('__CID___info_env_btm');
-    var lineEnv=document.getElementById('__CID___line_env');
-    bindNoLongPress(elEnv);
-
-    function calcYBounds(r0,r1){
-        var s=Math.max(0,Math.floor(r0)),e=Math.min(totalPoints-1,Math.ceil(r1));
-        var yMin=Infinity,yMax=-Infinity;
-        for(var k=0;k<seriesList.length;k++){
-            var vals=seriesList[k].values||[];
-            for(var i=s;i<=e;i++){
-                var v=vals[i];
-                if(v!==null&&v!==undefined&&!isNaN(Number(v))){
-                    var nv=Number(v);
-                    if(nv<yMin)yMin=nv;
-                    if(nv>yMax)yMax=nv;
-                }
-            }
+        var dates=__DATES__,seriesList=__SERIES_JSON__,tickVals=__TICK_VALS__,tickTexts=__TICK_TEXTS__;
+        var totalPoints=dates.length,initEnd=__INIT_END__,targetDays=Number(__DISP_DAYS__)||20;
+        var currentR0=Math.max(0,initEnd-targetDays+1)-0.5,currentR1=initEnd+0.5,isUpdating=false;
+        var rootEl=document.getElementById('__CID___env_root'),elEnv=document.getElementById('__CID___env');
+        var infoEnv=document.getElementById('__CID___info_env'),infoEnvBtm=document.getElementById('__CID___info_env_btm');
+        var lineEnv=document.getElementById('__CID___line_env');
+        bindNoLongPress(elEnv);
+        function isSecAxisSeries(s){
+            if(!s)return false;
+            return (s.key==='sox_vix'||s.key==='oil_vix'||s.code==='VXSMH'||s.code==='^OVX');
         }
-        if(yMin===Infinity){return[0,60];}
-        var pad=(yMax>yMin)?(yMax-yMin)*0.12:3.0;
-        return[Math.max(0,yMin-pad),yMax+pad];
-    }
-
-    function renderInfo(idx){
-        if(idx<0||idx>=totalPoints)return;
-        var d=dates[idx];
-        var parts=['<span class="tag-lbl"><b>'+d+'</b></span> <span class="tag-lbl"><b>全球VIX風險指數</b></span>'];
-        if(!seriesList||seriesList.length===0){
-            parts.push('<span style="color:#64748b;">請於下方勾選欲顯示之風險指數</span>');
-        }else{
+        function calcYBounds(r0,r1){
+            var s=Math.max(0,Math.floor(r0)),e=Math.min(totalPoints-1,Math.ceil(r1));
+            var y1Min=Infinity,y1Max=-Infinity,y2Min=Infinity,y2Max=-Infinity;
             for(var k=0;k<seriesList.length;k++){
-                var s=seriesList[k];
-                var v=(s.values&&idx<s.values.length)?s.values[idx]:null;
-                var valTxt=(v!==null&&v!==undefined&&!isNaN(Number(v)))?Number(v).toFixed(2):'無資料';
-                parts.push('<span style="color:'+s.color+';font-weight:bold;">■ '+s.label+'('+s.code+'):'+valTxt+'</span>');
-            }
-        }
-        var htmlStr=parts.join(' ｜ ');
-        if(infoEnv)infoEnv.innerHTML=htmlStr;
-        if(infoEnvBtm)infoEnvBtm.innerHTML=htmlStr;
-    }
-
-    var traces=[];
-    for(var i=0;i<seriesList.length;i++){
-        var s=seriesList[i];
-        traces.push({
-            type:'scatter',
-            mode:'lines',
-            x:dates,
-            y:s.values,
-            name:s.label+'('+s.code+')',
-            line:{color:s.color,width:1.8},
-            connectgaps:true,
-            hoverinfo:'none'
-        });
-    }
-    var yb0=calcYBounds(currentR0,currentR1);
-    var layout={
-        font:{size:12},
-        template:'plotly_white',
-        hovermode:false,
-        dragmode:'pan',
-        showlegend:false,
-        height:Number(__ENV_H__)||340,
-        margin:{l:60,r:15,t:12,b:28,autoexpand:false},
-        xaxis:{
-            type:'category',
-            range:[currentR0,currentR1],
-            domain:[0,1],
-            showticklabels:true,
-            tickvals:tickVals,
-            ticktext:tickTexts,
-            showspikes:false,
-            tickfont:{size:11}
-        },
-        yaxis:{
-            title:{text:''},
-            range:yb0,
-            fixedrange:true,
-            showspikes:false,
-            tickfont:{size:11}
-        },
-        shapes:[
-            {type:'line',xref:'paper',x0:0,x1:1,yref:'y',y0:20,y1:20,line:{color:'rgba(148,163,184,0.55)',width:1,dash:'dot'}},
-            {type:'line',xref:'paper',x0:0,x1:1,yref:'y',y0:30,y1:30,line:{color:'rgba(239,68,68,0.50)',width:1,dash:'dot'}}
-        ],
-        annotations:[{
-            x:0.008,y:0.98,xref:'paper',yref:'y domain',xanchor:'left',yanchor:'top',
-            text:'<b>全球 VIX 風險（波動率）指數</b>',
-            font:{size:11,color:'#1e293b'},
-            bgcolor:'rgba(255,255,255,0.85)',
-            borderpad:2,
-            showarrow:false
-        }]
-    };
-
-    Plotly.newPlot(elEnv,traces,layout,PLOTLY_LOCKED_CFG).then(function(){
-        renderInfo(initEnd);
-        if(typeof ResizeObserver!=='undefined'&&rootEl){
-            var rzTimer=null;
-            new ResizeObserver(function(){
-                clearTimeout(rzTimer);
-                rzTimer=setTimeout(function(){if(elEnv&&elEnv._fullLayout)Plotly.Plots.resize(elEnv);},50);
-            }).observe(rootEl);
-        }
-        elEnv.on('plotly_relayout',function(ed){
-            if(isUpdating)return;
-            var r0=ed['xaxis.range[0]']??(ed['xaxis.range']?ed['xaxis.range'][0]:null);
-            var r1=ed['xaxis.range[1]']??(ed['xaxis.range']?ed['xaxis.range'][1]:null);
-            if(r0===null||r1===null||(Math.abs(r0-currentR0)<0.001&&Math.abs(r1-currentR1)<0.001))return;
-            isUpdating=true;
-            var span=r1-r0,maxB=(totalPoints-1)+0.5;
-            if(r1>maxB){r1=maxB;r0=r1-span;}
-            currentR0=r0;currentR1=r1;
-            var yb=calcYBounds(r0,r1);
-            broadcastToSiblings({type:'MCHART_SYNC_XRANGE',r0:r0,r1:r1});
-            Plotly.relayout(elEnv,{'xaxis.range':[r0,r1],'yaxis.range':yb}).finally(function(){setTimeout(function(){isUpdating=false;},8);});
-        });
-        window.addEventListener('message',function(ev){
-            var msg=ev.data||{};
-            if(msg.type==='MCHART_SYNC_XRANGE'&&!isUpdating){
-                isUpdating=true;currentR0=msg.r0;currentR1=msg.r1;
-                var yb=calcYBounds(currentR0,currentR1);
-                Plotly.relayout(elEnv,{'xaxis.range':[currentR0,currentR1],'yaxis.range':yb}).finally(function(){setTimeout(function(){isUpdating=false;},8);});
-            }else if(msg.type==='MCHART_SYNC_FOCUS'){
-                if(msg.showLine&&msg.idx>=0){
-                    renderInfo(msg.idx);
-                    var xa=elEnv._fullLayout?elEnv._fullLayout.xaxis:null;
-                    if(xa&&typeof xa.c2p==='function'){
-                        lineEnv.style.left=(xa.c2p(msg.idx)+(xa._offset||60))+'px';
-                        lineEnv.style.display='block';
+                var ser=seriesList[k],vals=ser.values||[],sec=isSecAxisSeries(ser);
+                for(var i=s;i<=e;i++){
+                    var v=vals[i];
+                    if(v!==null&&v!==undefined&&!isNaN(Number(v))){
+                        var nv=Number(v);
+                        if(sec){if(nv<y2Min)y2Min=nv;if(nv>y2Max)y2Max=nv;}
+                        else{if(nv<y1Min)y1Min=nv;if(nv>y1Max)y1Max=nv;}
                     }
-                }else{
-                    lineEnv.style.display='none';
                 }
             }
-        });
-        function onMove(e){
-            var cx=(e.touches&&e.touches.length>0)?e.touches[0].clientX:e.clientX;
-            if(cx===undefined)return;
-            var rect=elEnv.getBoundingClientRect(),relX=cx-rect.left,xa=elEnv._fullLayout?elEnv._fullLayout.xaxis:null;
-            if(!xa||typeof xa.p2c!=='function')return;
-            var pL=xa._offset??60,pLen=xa._length??(rect.width-pL-15);
-            if(relX<pL||relX>pL+pLen)return;
-            var idx=Math.round(xa.p2c(relX-pL));
-            if(idx>=0&&idx<totalPoints){
-                renderInfo(idx);
-                lineEnv.style.left=(xa.c2p(idx)+pL)+'px';
-                lineEnv.style.display='block';
-                broadcastToSiblings({type:'MCHART_SYNC_FOCUS',idx:idx,showLine:true});
+            var r1Out=(y1Min===Infinity)?[0,50]:[Math.max(0,y1Min-((y1Max>y1Min)?(y1Max-y1Min)*0.12:2.5)),y1Max+((y1Max>y1Min)?(y1Max-y1Min)*0.12:2.5)];
+            var r2Out=(y2Min===Infinity)?[0,85]:[Math.max(0,y2Min-((y2Max>y2Min)?(y2Max-y2Min)*0.12:3.5)),y2Max+((y2Max>y2Min)?(y2Max-y2Min)*0.12:3.5)];
+            return{y1:r1Out,y2:r2Out};
+        }
+        function renderInfo(idx){if(idx<0||idx>=totalPoints)return;
+            var d=dates[idx];
+            var parts=['<span class="tag-lbl"><b>'+d+'</b></span> <span class="tag-lbl"><b>全球VIX風險指數</b></span>'];
+            if(!seriesList||seriesList.length===0){
+                parts.push('<span style="color:#64748b;">請於下方勾選欲顯示之風險指數</span>');
+            }else{
+                for(var k=0;k<seriesList.length;k++){
+                    var s=seriesList[k];
+                    var v=(s.values&&idx<s.values.length)?s.values[idx]:null;
+                    var valTxt=(v!==null&&v!==undefined&&!isNaN(Number(v)))?Number(v).toFixed(2):'無資料';
+                    parts.push('<span style="color:'+s.color+';font-weight:bold;">■ '+s.label+'('+s.code+'):'+valTxt+'</span>');
+                }
             }
+            var htmlStr=parts.join(' ｜ ');
+            if(infoEnv)infoEnv.innerHTML=htmlStr;
+            if(infoEnvBtm)infoEnvBtm.innerHTML=htmlStr;
         }
-        function onLeave(){
-            lineEnv.style.display='none';
-            broadcastToSiblings({type:'MCHART_SYNC_FOCUS',idx:-1,showLine:false});
+        var traces=[];
+        for(var i=0;i<seriesList.length;i++){
+            var s=seriesList[i],sec=isSecAxisSeries(s);
+            traces.push({
+                type:'scatter',
+                mode:'lines',
+                x:dates,
+                y:s.values,
+                yaxis:sec?'y2':'y',
+                name:s.label+'('+s.code+')',
+                line:{color:s.color,width:1.8},
+                connectgaps:true,
+                hoverinfo:'none'
+            });
         }
-        elEnv.addEventListener('mousemove',onMove);
-        elEnv.addEventListener('touchmove',onMove,{passive:true});
-        elEnv.addEventListener('touchstart',onMove,{passive:true});
-        elEnv.addEventListener('mouseleave',onLeave);
-    });
+        var yb0=calcYBounds(currentR0,currentR1);
+        var layout={
+            font:{size:12},
+            template:'plotly_white',
+            hovermode:false,
+            dragmode:'pan',
+            showlegend:false,
+            height:Number(__ENV_H__)||340,
+            margin:{l:60,r:15,t:12,b:28,autoexpand:false},
+            xaxis:{
+                type:'category',
+                range:[currentR0,currentR1],
+                domain:[0,1],
+                showticklabels:true,
+                tickvals:tickVals,
+                ticktext:tickTexts,
+                showspikes:false,
+                tickfont:{size:11}
+            },
+            yaxis:{
+                title:{text:''},
+                range:yb0.y1,
+                fixedrange:true,
+                showspikes:false,
+                tickfont:{size:11}
+            },
+            yaxis2:{
+                title:{text:''},
+                overlaying:'y',
+                side:'right',
+                range:yb0.y2,
+                fixedrange:true,
+                showticklabels:false,
+                showgrid:false,
+                zeroline:false,
+                showspikes:false
+            },
+            shapes:[
+                {type:'line',xref:'paper',x0:0,x1:1,yref:'y',y0:20,y1:20,line:{color:'rgba(148,163,184,0.55)',width:1,dash:'dot'}},
+                {type:'line',xref:'paper',x0:0,x1:1,yref:'y',y0:30,y1:30,line:{color:'rgba(239,68,68,0.50)',width:1,dash:'dot'}}
+            ],
+            annotations:[
+                {x:0.008,y:0.98,xref:'paper',yref:'y domain',xanchor:'left',yanchor:'top',
+                 text:'<b>全球 VIX 風險（波動率）指數</b>',
+                 font:{size:11,color:'#1e293b'},bgcolor:'rgba(255,255,255,0.85)',borderpad:2,showarrow:false}
+            ]
+        };
+        Plotly.newPlot(elEnv,traces,layout,PLOTLY_LOCKED_CFG).then(function(){
+            renderInfo(initEnd);
+            if(typeof ResizeObserver!=='undefined'&&rootEl){
+                var rzTimer=null;
+                new ResizeObserver(function(){
+                    clearTimeout(rzTimer);
+                    rzTimer=setTimeout(function(){if(elEnv&&elEnv._fullLayout)Plotly.Plots.resize(elEnv);},50);
+                }).observe(rootEl);
+            }
+            elEnv.on('plotly_relayout',function(ed){
+                if(isUpdating)return;
+                var r0=ed['xaxis.range[0]']??(ed['xaxis.range']?ed['xaxis.range'][0]:null);
+                var r1=ed['xaxis.range[1]']??(ed['xaxis.range']?ed['xaxis.range'][1]:null);
+                if(r0===null||r1===null||(Math.abs(r0-currentR0)<0.001&&Math.abs(r1-currentR1)<0.001))return;
+                isUpdating=true;
+                var span=r1-r0,maxB=(totalPoints-1)+0.5;
+                if(r1>maxB){r1=maxB;r0=r1-span;}
+                currentR0=r0;currentR1=r1;
+                var yb=calcYBounds(r0,r1);
+                broadcastToSiblings({type:'MCHART_SYNC_XRANGE',r0:r0,r1:r1});
+                Plotly.relayout(elEnv,{'xaxis.range':[r0,r1],'yaxis.range':yb.y1,'yaxis2.range':yb.y2}).finally(function(){setTimeout(function(){isUpdating=false;},8);});
+            });
+            window.addEventListener('message',function(ev){
+                var msg=ev.data||{};
+                if(msg.type==='MCHART_SYNC_XRANGE'&&!isUpdating){
+                    isUpdating=true;currentR0=msg.r0;currentR1=msg.r1;
+                    var yb=calcYBounds(currentR0,currentR1);
+                    Plotly.relayout(elEnv,{'xaxis.range':[currentR0,currentR1],'yaxis.range':yb.y1,'yaxis2.range':yb.y2}).finally(function(){setTimeout(function(){isUpdating=false;},8);});
+                }else if(msg.type==='MCHART_SYNC_FOCUS'){
+                    if(msg.showLine&&msg.idx>=0){
+                        renderInfo(msg.idx);
+                        var xa=elEnv._fullLayout?elEnv._fullLayout.xaxis:null;
+                        if(xa&&typeof xa.c2p==='function'){
+                            lineEnv.style.left=(xa.c2p(msg.idx)+(xa._offset||60))+'px';
+                            lineEnv.style.display='block';
+                        }
+                    }else{
+                        lineEnv.style.display='none';
+                    }
+                }
+            });
+            function onMove(e){
+                var cx=(e.touches&&e.touches.length>0)?e.touches[0].clientX:e.clientX;
+                if(cx===undefined)return;
+                var rect=elEnv.getBoundingClientRect(),relX=cx-rect.left,xa=elEnv._fullLayout?elEnv._fullLayout.xaxis:null;
+                if(!xa||typeof xa.p2c!=='function')return;
+                var pL=xa._offset??60,pLen=xa._length??(rect.width-pL-15);
+                if(relX<pL||relX>pL+pLen)return;
+                var idx=Math.round(xa.p2c(relX-pL));
+                if(idx>=0&&idx<totalPoints){
+                    renderInfo(idx);
+                    lineEnv.style.left=(xa.c2p(idx)+pL)+'px';
+                    lineEnv.style.display='block';
+                    broadcastToSiblings({type:'MCHART_SYNC_FOCUS',idx:idx,showLine:true});
+                }
+            }
+            function onLeave(){
+                lineEnv.style.display='none';
+                broadcastToSiblings({type:'MCHART_SYNC_FOCUS',idx:-1,showLine:false});
+            }
+            elEnv.addEventListener('mousemove',onMove);
+            elEnv.addEventListener('touchmove',onMove,{passive:true});
+            elEnv.addEventListener('touchstart',onMove,{passive:true});
+            elEnv.addEventListener('mouseleave',onLeave);
+        });
     })();</script>"""
     return (tpl.replace("__CID__", chart_id)
             .replace("__HELPERS__", SHARED_JS_HELPERS)
@@ -446,9 +452,7 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
             )
 
 
-def get_chip_tab_html(fig_btm, df: pd.DataFrame, chart_id: str, chip_height: int = 780,
-                      initial_disp_days: int = 20, initial_end_idx: int = None,
-                      m1_thresh: int = 1000, m2_thresh: int = 400) -> str:
+def get_chip_tab_html(fig_btm, df: pd.DataFrame, chart_id: str, chip_height: int = 780, initial_disp_days: int = 20, initial_end_idx: int = None, m1_thresh: int = 1000, m2_thresh: int = 400) -> str:
     """
     【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
     1. 修改目的：籌碼頂／底資訊條同步新增顯示「季融券維持率（洋紅色 `#c0392b`）」，大盤（`^TWII`）、櫃買（`^TWOII`）與個股／ETF 皆完整呈現長期與季別之融資／融券維持率，且顏色與副圖折線、標題完全一致。
@@ -458,7 +462,6 @@ def get_chip_tab_html(fig_btm, df: pd.DataFrame, chart_id: str, chip_height: int
     end_idx = n_pts - 1 if initial_end_idx is None else initial_end_idx
     dates_list = _extract_dates_list(df)
     fig_chip = fig_btm["chip"] if isinstance(fig_btm, dict) and "chip" in fig_btm else getattr(fig_btm, "_fig_chip", fig_btm)
-
     fig_h = getattr(getattr(fig_chip, "layout", None), "height", None)
     resolved_chip_h = int(fig_h) if fig_h else int(chip_height)
 
@@ -478,73 +481,70 @@ def get_chip_tab_html(fig_btm, df: pd.DataFrame, chart_id: str, chip_height: int
     </div>
     <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
     <script>(function(){__HELPERS__
-    var pChip=__P_CHIP__,dates=__DATES__,foreigns=__FOREIGNS__,trusts=__TRUSTS__,dealers=__DEALERS__,gov8s=__GOV8S__,mDiffs=__MDIFFS__,sDiffs=__SDIFFS__,rat=__RATIOS__;
-    var mMaints=__MMAINTS__,mMaints60d=__MMAINTS60D__,sMaints=__SMAINTS__,sMaints60d=__SMAINTS60D__,mMoneyDiffs=__MMONEY__,isTwIndex=__IS_TW_INDEX__,isTwoii=__IS_TWOII__;
-    var m1_pcts=__M1PCTS__,m2_pcts=__M2PCTS__,m1_thresh=__M1TH__,m2_thresh=__M2TH__;
-    var totalPoints=dates.length,initEnd=__INIT_END__,targetDays=Number(__DISP_DAYS__)||20;
-    var currentR0=Math.max(0,initEnd-targetDays+1)-0.5,currentR1=initEnd+0.5,isUpdating=false;
-    var elChip=document.getElementById('__CID___chip'),infoMs=document.getElementById('__CID___info_ms'),infoChip=document.getElementById('__CID___info_chip');
-    var infoMsBtm=document.getElementById('__CID___info_ms_btm'),infoChipBtm=document.getElementById('__CID___info_chip_btm'),lineChip=document.getElementById('__CID___line_chip');
-    bindNoLongPress(elChip);
-    function renderInfo(idx){if(idx<0||idx>=totalPoints)return;
-        var d=dates[idx],mT=mDiffs[idx]!=null?Number(mDiffs[idx])/1000.0:null,sT=sDiffs[idx]!=null?Number(sDiffs[idx])/1000.0:null;
-        var msHtml='',chipHtml='';
-        if(isTwoii){msHtml='<span class="tag-lbl"><b>上櫃資券('+d+')</b></span>融券:'+fmtDiff(sT,2)+'千張 ｜ <b>融資金額:</b>'+fmtDiff(mMoneyDiffs[idx],2)+'億 ｜ <span style="color:#e67e22;font-weight:bold;">長期融資維持率:'+fmtNum(mMaints[idx])+'%</span> <span style="color:#16a085;font-weight:bold;">季融資維持率:'+fmtNum(mMaints60d[idx])+'%</span> <span style="color:#8e44ad;font-weight:bold;">長期融券維持率:'+fmtNum(sMaints[idx])+'%</span> <span style="color:#c0392b;font-weight:bold;">季融券維持率:'+fmtNum(sMaints60d[idx])+'%</span>';
-            chipHtml='<span class="tag-lbl"><b>上櫃法人/官股[億]('+d+')</b></span>外資:'+fmtDiff(foreigns[idx],2)+' 投信:'+fmtDiff(trusts[idx],2)+' 自營:'+fmtDiff(dealers[idx],2)+' ｜ <b>八大官股:</b>'+fmtDiff(gov8s[idx],2);
-        }else if(isTwIndex){msHtml='<span class="tag-lbl"><b>上市資券[千張]('+d+')</b></span>融資:'+fmtDiff(mT,2)+' 融券:'+fmtDiff(sT,2)+' ｜ <b>融資金額:</b>'+fmtDiff(mMoneyDiffs[idx],2)+'億 ｜ <span style="color:#e67e22;font-weight:bold;">長期融資維持率:'+fmtNum(mMaints[idx])+'%</span> <span style="color:#16a085;font-weight:bold;">季融資維持率:'+fmtNum(mMaints60d[idx])+'%</span> <span style="color:#8e44ad;font-weight:bold;">長期融券維持率:'+fmtNum(sMaints[idx])+'%</span> <span style="color:#c0392b;font-weight:bold;">季融券維持率:'+fmtNum(sMaints60d[idx])+'%</span>';
-            chipHtml='<span class="tag-lbl"><b>上市法人/官股[億]('+d+')</b></span>外資:'+fmtDiff(foreigns[idx],2)+' 投信:'+fmtDiff(trusts[idx],2)+' 自營:'+fmtDiff(dealers[idx],2)+' ｜ <b>八大官股:</b>'+fmtDiff(gov8s[idx],2);
-        }else{msHtml='<span class="tag-lbl"><b>資券[千張]('+d+')</b></span>融資:'+fmtDiff(mT,3)+' 融券:'+fmtDiff(sT,3)+' <span style="color:#e67e22;font-weight:bold;">券資比:'+fmtNum(rat[idx])+'%</span> <span style="color:#2980b9;font-weight:bold;">長期融資維持率:'+fmtNum(mMaints[idx])+'%</span> <span style="color:#16a085;font-weight:bold;">季融資維持率:'+fmtNum(mMaints60d[idx])+'%</span> <span style="color:#8e44ad;font-weight:bold;">長期融券維持率:'+fmtNum(sMaints[idx])+'%</span> <span style="color:#c0392b;font-weight:bold;">季融券維持率:'+fmtNum(sMaints60d[idx])+'%</span>';
-            chipHtml='<span class="tag-lbl"><b>法人集保('+d+')</b></span>外資:'+fmtDiff(foreigns[idx],0)+' 投信:'+fmtDiff(trusts[idx],0)+' 自營:'+fmtDiff(dealers[idx],0)+' | ≥'+m1_thresh+'張: '+fmtNum(m1_pcts[idx])+'% ≥'+m2_thresh+'張: '+fmtNum(m2_pcts[idx])+'%';
-        }
-        if(infoMs)infoMs.innerHTML=msHtml;
-        if(infoChip)infoChip.innerHTML=chipHtml;
-        if(infoMsBtm)infoMsBtm.innerHTML=msHtml;
-        if(infoChipBtm)infoChipBtm.innerHTML=chipHtml;
-    }
-    function getAllXAxisKeys(){var keys=[];
-        if(elChip&&elChip._fullLayout){Object.keys(elChip._fullLayout).forEach(function(k){if(/^xaxis\d*$/.test(k))keys.push(k);});
-        }
-        if(keys.length===0&&pChip&&pChip.layout){Object.keys(pChip.layout).forEach(function(k){if(/^xaxis\d*$/.test(k))keys.push(k);});
-        }
-        return keys.length>0?keys:['xaxis','xaxis2','xaxis3','xaxis4','xaxis5','xaxis6','xaxis7','xaxis8'];
-    }
-    function buildRangeUpdate(r0,r1){var upd={},keys=getAllXAxisKeys();
-        for(var i=0;i<keys.length;i++){upd[keys[i]+'.range']=[r0,r1];}
-        return upd;
-    }
-    var initKeys=getAllXAxisKeys();
-    for(var c=0;c<initKeys.length;c++){if(pChip.layout&&pChip.layout[initKeys[c]])pChip.layout[initKeys[c]].range=[currentR0,currentR1];}
-    Plotly.newPlot(elChip,pChip.data,pChip.layout,PLOTLY_LOCKED_CFG).then(function(){renderInfo(initEnd);
-        elChip.on('plotly_relayout',function(ed){if(isUpdating)return;var r0=null,r1=null,keys=getAllXAxisKeys();
-            for(var k=0;k<keys.length;k++){var p=keys[k];
-                if(ed[p+'.range[0]']!==undefined)r0=ed[p+'.range[0]'];
-                if(ed[p+'.range[1]']!==undefined)r1=ed[p+'.range[1]'];
-                if(Array.isArray(ed[p+'.range'])&&ed[p+'.range'].length===2){r0=ed[p+'.range'][0];r1=ed[p+'.range'][1];}
+        var pChip=__P_CHIP__,dates=__DATES__,foreigns=__FOREIGNS__,trusts=__TRUSTS__,dealers=__DEALERS__,gov8s=__GOV8S__,mDiffs=__MDIFFS__,sDiffs=__SDIFFS__,rat=__RATIOS__;
+        var mMaints=__MMAINTS__,mMaints60d=__MMAINTS60D__,sMaints=__SMAINTS__,sMaints60d=__SMAINTS60D__,mMoneyDiffs=__MMONEY__,isTwIndex=__IS_TW_INDEX__,isTwoii=__IS_TWOII__;
+        var m1_pcts=__M1PCTS__,m2_pcts=__M2PCTS__,m1_thresh=__M1TH__,m2_thresh=__M2TH__;
+        var totalPoints=dates.length,initEnd=__INIT_END__,targetDays=Number(__DISP_DAYS__)||20;
+        var currentR0=Math.max(0,initEnd-targetDays+1)-0.5,currentR1=initEnd+0.5,isUpdating=false;
+        var elChip=document.getElementById('__CID___chip'),infoMs=document.getElementById('__CID___info_ms'),infoChip=document.getElementById('__CID___info_chip');
+        var infoMsBtm=document.getElementById('__CID___info_ms_btm'),infoChipBtm=document.getElementById('__CID___info_chip_btm'),lineChip=document.getElementById('__CID___line_chip');
+        bindNoLongPress(elChip);
+        function renderInfo(idx){if(idx<0||idx>=totalPoints)return;
+            var d=dates[idx],mT=mDiffs[idx]!=null?Number(mDiffs[idx])/1000.0:null,sT=sDiffs[idx]!=null?Number(sDiffs[idx])/1000.0:null;
+            var msHtml='',chipHtml='';
+            if(isTwoii){msHtml='<span class="tag-lbl"><b>上櫃資券('+d+')</b></span>融券:'+fmtDiff(sT,2)+'千張 ｜ <b>融資金額:</b>'+fmtDiff(mMoneyDiffs[idx],2)+'億 ｜ <span style="color:#e67e22;font-weight:bold;">長期融資維持率:'+fmtNum(mMaints[idx])+'%</span> <span style="color:#16a085;font-weight:bold;">季融資維持率:'+fmtNum(mMaints60d[idx])+'%</span> <span style="color:#8e44ad;font-weight:bold;">長期融券維持率:'+fmtNum(sMaints[idx])+'%</span> <span style="color:#c0392b;font-weight:bold;">季融券維持率:'+fmtNum(sMaints60d[idx])+'%</span>';
+                chipHtml='<span class="tag-lbl"><b>上櫃法人/官股[億]('+d+')</b></span>外資:'+fmtDiff(foreigns[idx],2)+' 投信:'+fmtDiff(trusts[idx],2)+' 自營:'+fmtDiff(dealers[idx],2)+' ｜ <b>八大官股:</b>'+fmtDiff(gov8s[idx],2);
+            }else if(isTwIndex){msHtml='<span class="tag-lbl"><b>上市資券[千張]('+d+')</b></span>融資:'+fmtDiff(mT,2)+' 融券:'+fmtDiff(sT,2)+' ｜ <b>融資金額:</b>'+fmtDiff(mMoneyDiffs[idx],2)+'億 ｜ <span style="color:#e67e22;font-weight:bold;">長期融資維持率:'+fmtNum(mMaints[idx])+'%</span> <span style="color:#16a085;font-weight:bold;">季融資維持率:'+fmtNum(mMaints60d[idx])+'%</span> <span style="color:#8e44ad;font-weight:bold;">長期融券維持率:'+fmtNum(sMaints[idx])+'%</span> <span style="color:#c0392b;font-weight:bold;">季融券維持率:'+fmtNum(sMaints60d[idx])+'%</span>';
+                chipHtml='<span class="tag-lbl"><b>上市法人/官股[億]('+d+')</b></span>外資:'+fmtDiff(foreigns[idx],2)+' 投信:'+fmtDiff(trusts[idx],2)+' 自營:'+fmtDiff(dealers[idx],2)+' ｜ <b>八大官股:</b>'+fmtDiff(gov8s[idx],2);
+            }else{msHtml='<span class="tag-lbl"><b>資券[千張]('+d+')</b></span>融資:'+fmtDiff(mT,3)+' 融券:'+fmtDiff(sT,3)+' <span style="color:#e67e22;font-weight:bold;">券資比:'+fmtNum(rat[idx])+'%</span> <span style="color:#2980b9;font-weight:bold;">長期融資維持率:'+fmtNum(mMaints[idx])+'%</span> <span style="color:#16a085;font-weight:bold;">季融資維持率:'+fmtNum(mMaints60d[idx])+'%</span> <span style="color:#8e44ad;font-weight:bold;">長期融券維持率:'+fmtNum(sMaints[idx])+'%</span> <span style="color:#c0392b;font-weight:bold;">季融券維持率:'+fmtNum(sMaints60d[idx])+'%</span>';
+                chipHtml='<span class="tag-lbl"><b>法人集保('+d+')</b></span>外資:'+fmtDiff(foreigns[idx],0)+' 投信:'+fmtDiff(trusts[idx],0)+' 自營:'+fmtDiff(dealers[idx],0)+' | ≥'+m1_thresh+'張: '+fmtNum(m1_pcts[idx])+'% ≥'+m2_thresh+'張: '+fmtNum(m2_pcts[idx])+'%';
             }
-            if(r0===null||r1===null||(Math.abs(r0-currentR0)<0.0005&&Math.abs(r1-currentR1)<0.0005))return;
-            isUpdating=true;var span=r1-r0,maxB=(totalPoints-1)+0.5;
-            if(r1>maxB){r1=maxB;r0=r1-span;}currentR0=r0;currentR1=r1;
-            broadcastToSiblings({type:'MCHART_SYNC_XRANGE',r0:r0,r1:r1});
-            Plotly.relayout(elChip,buildRangeUpdate(r0,r1)).finally(function(){setTimeout(function(){isUpdating=false;},5);});
-        });
-        window.addEventListener('message',function(ev){var msg=ev.data||{};
-            if(msg.type==='MCHART_SYNC_XRANGE'&&!isUpdating){if(Math.abs(msg.r0-currentR0)<0.0005&&Math.abs(msg.r1-currentR1)<0.0005)return;
-                isUpdating=true;currentR0=msg.r0;currentR1=msg.r1;
-                Plotly.relayout(elChip,buildRangeUpdate(currentR0,currentR1)).finally(function(){setTimeout(function(){isUpdating=false;},5);});
-            }else if(msg.type==='MCHART_SYNC_FOCUS'){if(msg.showLine&&msg.idx>=0){renderInfo(msg.idx);var xa=elChip._fullLayout?elChip._fullLayout.xaxis:null;if(xa&&typeof xa.c2p==='function'){lineChip.style.left=(xa.c2p(msg.idx)+(xa._offset||80))+'px';lineChip.style.display='block';}}
-                else lineChip.style.display='none';
-            }
-        });
-        function onMove(e){var cx=(e.touches&&e.touches.length>0)?e.touches[0].clientX:e.clientX;if(cx===undefined)return;
-            var rect=elChip.getBoundingClientRect(),relX=cx-rect.left,xa=elChip._fullLayout?elChip._fullLayout.xaxis:null;
-            if(!xa||typeof xa.p2c!=='function')return;var pL=xa._offset??80,pLen=xa._length??(rect.width-pL-15);if(relX<pL||relX>pL+pLen)return;
-            var idx=Math.round(xa.p2c(relX-pL));
-            if(idx>=0&&idx<totalPoints){renderInfo(idx);lineChip.style.left=(xa.c2p(idx)+pL)+'px';lineChip.style.display='block';broadcastToSiblings({type:'MCHART_SYNC_FOCUS',idx:idx,showLine:true});}
+            if(infoMs)infoMs.innerHTML=msHtml;
+            if(infoChip)infoChip.innerHTML=chipHtml;
+            if(infoMsBtm)infoMsBtm.innerHTML=msHtml;
+            if(infoChipBtm)infoChipBtm.innerHTML=chipHtml;
         }
-        function onLeave(){lineChip.style.display='none';broadcastToSiblings({type:'MCHART_SYNC_FOCUS',idx:-1,showLine:false});}
-        elChip.addEventListener('mousemove',onMove);elChip.addEventListener('touchmove',onMove,{passive:true});
-        elChip.addEventListener('touchstart',onMove,{passive:true});elChip.addEventListener('mouseleave',onLeave);
-    });
+        function getAllXAxisKeys(){var keys=[];
+            if(elChip&&elChip._fullLayout){Object.keys(elChip._fullLayout).forEach(function(k){if(/^xaxis\d*$/.test(k))keys.push(k);});}
+            if(keys.length===0&&pChip&&pChip.layout){Object.keys(pChip.layout).forEach(function(k){if(/^xaxis\d*$/.test(k))keys.push(k);});}
+            return keys.length>0?keys:['xaxis','xaxis2','xaxis3','xaxis4','xaxis5','xaxis6','xaxis7','xaxis8'];
+        }
+        function buildRangeUpdate(r0,r1){var upd={},keys=getAllXAxisKeys();
+            for(var i=0;i<keys.length;i++){upd[keys[i]+'.range']=[r0,r1];}
+            return upd;
+        }
+        var initKeys=getAllXAxisKeys();
+        for(var c=0;c<initKeys.length;c++){if(pChip.layout&&pChip.layout[initKeys[c]])pChip.layout[initKeys[c]].range=[currentR0,currentR1];}
+        Plotly.newPlot(elChip,pChip.data,pChip.layout,PLOTLY_LOCKED_CFG).then(function(){renderInfo(initEnd);
+            elChip.on('plotly_relayout',function(ed){if(isUpdating)return;var r0=null,r1=null,keys=getAllXAxisKeys();
+                for(var k=0;k<keys.length;k++){var p=keys[k];
+                    if(ed[p+'.range[0]']!==undefined)r0=ed[p+'.range[0]'];
+                    if(ed[p+'.range[1]']!==undefined)r1=ed[p+'.range[1]'];
+                    if(Array.isArray(ed[p+'.range'])&&ed[p+'.range'].length===2){r0=ed[p+'.range'][0];r1=ed[p+'.range'][1];}
+                }
+                if(r0===null||r1===null||(Math.abs(r0-currentR0)<0.0005&&Math.abs(r1-currentR1)<0.0005))return;
+                isUpdating=true;var span=r1-r0,maxB=(totalPoints-1)+0.5;
+                if(r1>maxB){r1=maxB;r0=r1-span;}currentR0=r0;currentR1=r1;
+                broadcastToSiblings({type:'MCHART_SYNC_XRANGE',r0:r0,r1:r1});
+                Plotly.relayout(elChip,buildRangeUpdate(r0,r1)).finally(function(){setTimeout(function(){isUpdating=false;},5);});
+            });
+            window.addEventListener('message',function(ev){var msg=ev.data||{};
+                if(msg.type==='MCHART_SYNC_XRANGE'&&!isUpdating){if(Math.abs(msg.r0-currentR0)<0.0005&&Math.abs(msg.r1-currentR1)<0.0005)return;
+                    isUpdating=true;currentR0=msg.r0;currentR1=msg.r1;
+                    Plotly.relayout(elChip,buildRangeUpdate(currentR0,currentR1)).finally(function(){setTimeout(function(){isUpdating=false;},5);});
+                }else if(msg.type==='MCHART_SYNC_FOCUS'){if(msg.showLine&&msg.idx>=0){renderInfo(msg.idx);var xa=elChip._fullLayout?elChip._fullLayout.xaxis:null;if(xa&&typeof xa.c2p==='function'){lineChip.style.left=(xa.c2p(msg.idx)+(xa._offset||80))+'px';lineChip.style.display='block';}} else lineChip.style.display='none';
+                }
+            });
+            function onMove(e){var cx=(e.touches&&e.touches.length>0)?e.touches[0].clientX:e.clientX;if(cx===undefined)return;
+                var rect=elChip.getBoundingClientRect(),relX=cx-rect.left,xa=elChip._fullLayout?elChip._fullLayout.xaxis:null;
+                if(!xa||typeof xa.p2c!=='function')return;var pL=xa._offset??80,pLen=xa._length??(rect.width-pL-15);if(relX<pL||relX>pL+pLen)return;
+                var idx=Math.round(xa.p2c(relX-pL));
+                if(idx>=0&&idx<totalPoints){renderInfo(idx);lineChip.style.left=(xa.c2p(idx)+pL)+'px';lineChip.style.display='block';broadcastToSiblings({type:'MCHART_SYNC_FOCUS',idx:idx,showLine:true});}
+            }
+            function onLeave(){lineChip.style.display='none';broadcastToSiblings({type:'MCHART_SYNC_FOCUS',idx:-1,showLine:false});}
+            elChip.addEventListener('mousemove',onMove);elChip.addEventListener('touchmove',onMove,{passive:true});
+            elChip.addEventListener('touchstart',onMove,{passive:true});elChip.addEventListener('mouseleave',onLeave);
+        });
     })();</script>"""
     return (tpl.replace("__CID__", chart_id).replace("__HELPERS__", SHARED_JS_HELPERS).replace("__CHIP_H__", str(resolved_chip_h))
             .replace("__P_CHIP__", fig_chip.to_json()).replace("__DATES__", json.dumps(dates_list))
