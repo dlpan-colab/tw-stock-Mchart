@@ -1,18 +1,22 @@
 """
-ftch_vix.py - 全球主要市場與商品 VIX 波動率（風險）指數及台北氣候變化抓取與時間軸對齊模組
-(專責抓取台指期、道瓊、費半、納斯達克、S&P、韓股、日經、石油、黃金、大豆之官方 VIX 風險指數與台北氣候變化並快取)
-版本: 202611291505
+ftch_vix.py - 全球主要市場與商品 VIX 波動率（風險）指數及台北氣候變化抓取、SQLite 持久化與時間軸對齊模組
+(專責抓取全球 VIX 風險指數與台北氣候變化，儲存於 data_env_vix.db 並與 Google Drive StockApp 雙向同步)
+版本: 202611291540
 """
 
 import io
 import re
+import sqlite3
+import threading
 import requests
 import pandas as pd
 import streamlit as st
+from pathlib import Path
 from datetime import datetime, timedelta
+import cloud_sync
 
 MODULE_NAME = "ftch_vix"
-MODULE_VERSION = "202611291505"
+MODULE_VERSION = "202611291540"
 
 REQ_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
@@ -21,6 +25,12 @@ REQ_HEADERS = {
 }
 
 WEATHER_SOURCE_URL = "https://open-meteo.com/en/docs/historical-weather-api"
+ENV_VIX_DB_NAME = "data_env_vix.db"
+ENV_VIX_DB_PATH = Path(ENV_VIX_DB_NAME)
+
+_ENV_DB_LOCK = threading.RLock()
+_ENV_DB_PULLED_THIS_SESSION = False
+_ENV_DB_CLOUD_UNREACHABLE = False
 
 # 【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
 # 1. 修改目的：定義 10 項全球主要市場與商品官方 VIX 風險指數（非交易價格/成交值）之設定、預設勾選狀態與官方資料源網址；
@@ -153,6 +163,218 @@ VIX_ITEMS_META = [
 VIX_META_BY_KEY = {item["key"]: item for item in VIX_ITEMS_META}
 
 
+def _ensure_env_vix_db_ready() -> sqlite3.Connection:
+    """
+    【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
+    1. 修改目的：初始化本地 `data_env_vix.db` 並於首次存取時自 Google Drive `StockApp` 拉取既有資料庫，
+       自動建立 `env_vix_daily`（各國 VIX 風險指數日線）與 `env_weather_daily`（台北氣候變化日線）資料表。
+    2. 防呆防錯原因：透過 `_ENV_DB_CLOUD_UNREACHABLE` 旗標紀錄雲端查詢逾時狀態，避免網路暫時異常時反向以新空庫覆蓋雲端既有資料庫；
+       若雲端檔案為手動建立之 0-byte 空檔，`pull_file_detailed` 會安全回傳 `(False, False)` 並重建合法 SQLite 結構。
+    """
+    global _ENV_DB_PULLED_THIS_SESSION, _ENV_DB_CLOUD_UNREACHABLE
+    with _ENV_DB_LOCK:
+        if not _ENV_DB_PULLED_THIS_SESSION:
+            try:
+                pulled_ok, cloud_may_exist = cloud_sync.pull_file_detailed(
+                    ENV_VIX_DB_NAME, str(ENV_VIX_DB_PATH), max_retries=3
+                )
+                if pulled_ok:
+                    _ENV_DB_CLOUD_UNREACHABLE = False
+                else:
+                    _ENV_DB_CLOUD_UNREACHABLE = bool(cloud_may_exist)
+            except Exception:
+                _ENV_DB_CLOUD_UNREACHABLE = True
+            _ENV_DB_PULLED_THIS_SESSION = True
+
+        # 若本地残留無效空檔，先移除再重建合法 SQLite
+        if ENV_VIX_DB_PATH.exists() and ENV_VIX_DB_PATH.stat().st_size < 100:
+            try:
+                ENV_VIX_DB_PATH.unlink()
+            except Exception:
+                pass
+
+        conn = sqlite3.connect(str(ENV_VIX_DB_PATH), timeout=15)
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS env_vix_daily (
+                vix_key TEXT NOT NULL,
+                trade_date TEXT NOT NULL,
+                close_val REAL NOT NULL,
+                updated_at TEXT,
+                PRIMARY KEY (vix_key, trade_date)
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS env_weather_daily (
+                city TEXT NOT NULL,
+                trade_date TEXT NOT NULL,
+                t_mean REAL NOT NULL,
+                rain_mm REAL NOT NULL,
+                icon TEXT,
+                status_text TEXT,
+                updated_at TEXT,
+                PRIMARY KEY (city, trade_date)
+            )
+            """
+        )
+        conn.commit()
+        return conn
+
+
+def _push_env_vix_db_if_safe():
+    """僅在雲端可達（未觸發防覆蓋保護）時，將更新後的 `data_env_vix.db` 推送至 Google Drive。"""
+    if _ENV_DB_CLOUD_UNREACHABLE:
+        return
+    try:
+        if ENV_VIX_DB_PATH.exists() and ENV_VIX_DB_PATH.stat().st_size >= 100:
+            cloud_sync.push_file(str(ENV_VIX_DB_PATH), ENV_VIX_DB_NAME)
+    except Exception:
+        pass
+
+
+def _load_vix_series_from_db(vix_key: str) -> dict:
+    out = {}
+    try:
+        with _ENV_DB_LOCK:
+            conn = _ensure_env_vix_db_ready()
+            try:
+                cur = conn.execute(
+                    "SELECT trade_date, close_val FROM env_vix_daily WHERE vix_key = ? ORDER BY trade_date ASC",
+                    (vix_key,),
+                )
+                for d_str, val in cur.fetchall():
+                    if d_str and val is not None:
+                        out[str(d_str)] = round(float(val), 2)
+            finally:
+                conn.close()
+    except Exception:
+        pass
+    return out
+
+
+def _save_vix_series_to_db(vix_key: str, series_map: dict) -> int:
+    if not series_map:
+        return 0
+    now_iso = (datetime.utcnow() + timedelta(hours=8)).strftime("%Y-%m-%d %H:%M:%S")
+    inserted_or_changed = 0
+    try:
+        with _ENV_DB_LOCK:
+            conn = _ensure_env_vix_db_ready()
+            try:
+                existing = {}
+                cur = conn.execute(
+                    "SELECT trade_date, close_val FROM env_vix_daily WHERE vix_key = ?",
+                    (vix_key,),
+                )
+                for d_str, val in cur.fetchall():
+                    existing[str(d_str)] = round(float(val), 2)
+
+                rows_to_upsert = []
+                for d_str, val in series_map.items():
+                    if val is None:
+                        continue
+                    r_val = round(float(val), 2)
+                    if d_str not in existing or abs(existing[d_str] - r_val) > 1e-4:
+                        rows_to_upsert.append((vix_key, str(d_str), r_val, now_iso))
+
+                if rows_to_upsert:
+                    conn.executemany(
+                        """
+                        INSERT INTO env_vix_daily (vix_key, trade_date, close_val, updated_at)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(vix_key, trade_date) DO UPDATE SET
+                            close_val = excluded.close_val,
+                            updated_at = excluded.updated_at
+                        """,
+                        rows_to_upsert,
+                    )
+                    conn.commit()
+                    inserted_or_changed = len(rows_to_upsert)
+            finally:
+                conn.close()
+    except Exception:
+        pass
+    return inserted_or_changed
+
+
+def _load_weather_from_db(city: str = "Taipei") -> dict:
+    out = {}
+    try:
+        with _ENV_DB_LOCK:
+            conn = _ensure_env_vix_db_ready()
+            try:
+                cur = conn.execute(
+                    "SELECT trade_date, t_mean, rain_mm, icon, status_text FROM env_weather_daily WHERE city = ? ORDER BY trade_date ASC",
+                    (city,),
+                )
+                for d_str, tm, rn, ic, st_txt in cur.fetchall():
+                    if d_str and tm is not None:
+                        out[str(d_str)] = {
+                            "t_mean": round(float(tm), 1),
+                            "rain": round(float(rn or 0.0), 1),
+                            "icon": str(ic or ""),
+                            "status_text": str(st_txt or "平穩"),
+                        }
+            finally:
+                conn.close()
+    except Exception:
+        pass
+    return out
+
+
+def _save_weather_to_db(weather_map: dict, city: str = "Taipei") -> int:
+    if not weather_map:
+        return 0
+    now_iso = (datetime.utcnow() + timedelta(hours=8)).strftime("%Y-%m-%d %H:%M:%S")
+    changed = 0
+    try:
+        with _ENV_DB_LOCK:
+            conn = _ensure_env_vix_db_ready()
+            try:
+                existing = {}
+                cur = conn.execute(
+                    "SELECT trade_date, t_mean, rain_mm, status_text FROM env_weather_daily WHERE city = ?",
+                    (city,),
+                )
+                for d_str, tm, rn, st_txt in cur.fetchall():
+                    existing[str(d_str)] = (round(float(tm), 1), round(float(rn or 0.0), 1), str(st_txt or ""))
+
+                rows_to_upsert = []
+                for d_str, rec in weather_map.items():
+                    tm = round(float(rec["t_mean"]), 1)
+                    rn = round(float(rec["rain"]), 1)
+                    ic = str(rec.get("icon", ""))
+                    st_txt = str(rec.get("status_text", "平穩"))
+                    old_tup = existing.get(str(d_str))
+                    if old_tup is None or old_tup != (tm, rn, st_txt):
+                        rows_to_upsert.append((city, str(d_str), tm, rn, ic, st_txt, now_iso))
+
+                if rows_to_upsert:
+                    conn.executemany(
+                        """
+                        INSERT INTO env_weather_daily (city, trade_date, t_mean, rain_mm, icon, status_text, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(city, trade_date) DO UPDATE SET
+                            t_mean = excluded.t_mean,
+                            rain_mm = excluded.rain_mm,
+                            icon = excluded.icon,
+                            status_text = excluded.status_text,
+                            updated_at = excluded.updated_at
+                        """,
+                        rows_to_upsert,
+                    )
+                    conn.commit()
+                    changed = len(rows_to_upsert)
+            finally:
+                conn.close()
+    except Exception:
+        pass
+    return changed
+
+
 def _norm_date_iso(raw_val) -> str:
     s = str(raw_val or "").strip()
     if not s:
@@ -273,10 +495,7 @@ def _fetch_nikkei_jniv_series(csv_url: str) -> dict:
 
 
 def _fetch_taifex_vix_series(years_back: int = 2) -> dict:
-    """
-    從臺灣期貨交易所抓取臺指選擇權波動率指數（VIXTWN）每日收盤值。
-    支援期交所 getVixData / vixDataDown 查詢介面，解析每日最後一筆（收盤）波動率指數。
-    """
+    """從臺灣期貨交易所抓取臺指選擇權波動率指數（VIXTWN）每日收盤值。"""
     out = {}
     now_tw = datetime.utcnow() + timedelta(hours=8)
     start_dt = now_tw - timedelta(days=max(400, int(years_back) * 370))
@@ -362,25 +581,51 @@ def _fetch_taifex_vix_series(years_back: int = 2) -> dict:
 def fetch_single_vix_history(vix_key: str) -> dict:
     """
     【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
-    1. 修改目的：依單一 VIX 項目鍵值抓取並快取（TTL 30 分鐘），確保切換查詢個股或指數時不重複抓取、
-       且僅在使用者實際勾選該 Check Box 時才觸發對應項目抓取。
+    1. 修改目的：先讀取 `data_env_vix.db` 既有歷史日線，若本地已涵蓋至最近交易日則直接回傳；
+       若本地無資料或落後最新日期，則向官方資料源抓取並將新增日期寫入 `data_env_vix.db` 同步上傳至 Google Drive。
     2. 防呆防錯原因：對不支援免費官方歷史源之 `tw_vix`、`kr_vix`、`soy_vix` 直接回傳空字典 `{}`，絕不以其他公式替代。
     """
     meta = VIX_META_BY_KEY.get(vix_key)
     if not meta or not meta.get("supported", False):
         return {}
+
+    db_map = _load_vix_series_from_db(vix_key)
+    now_tw = datetime.utcnow() + timedelta(hours=8)
+    today_iso = now_tw.strftime("%Y-%m-%d")
+    max_db_date = max(db_map.keys()) if db_map else ""
+
+    # 若資料庫已有超過 200 筆歷史且最新日期已在近 2 日內（涵蓋週末），免重抓外部 API
+    if len(db_map) >= 200 and max_db_date:
+        try:
+            gap_days = (datetime.strptime(today_iso, "%Y-%m-%d") - datetime.strptime(max_db_date, "%Y-%m-%d")).days
+            if gap_days <= 1 or (now_tw.weekday() in (5, 6) and gap_days <= 2):
+                return db_map
+        except Exception:
+            pass
+
     s_type = meta.get("source_type")
     symbol = meta.get("symbol", "")
     src_url = meta.get("source_url", "")
+    fetched_map = {}
     if s_type == "taifex":
-        return _fetch_taifex_vix_series(years_back=3)
-    if s_type == "yahoo":
-        return _fetch_yahoo_vix_series(symbol, range_str="5y")
-    if s_type == "cboe_csv":
-        return _fetch_cboe_csv_vix_series(src_url)
-    if s_type == "nikkei_csv":
-        return _fetch_nikkei_jniv_series(src_url)
-    return {}
+        fetched_map = _fetch_taifex_vix_series(years_back=3)
+    elif s_type == "yahoo":
+        range_p = "1mo" if len(db_map) >= 200 else "5y"
+        fetched_map = _fetch_yahoo_vix_series(symbol, range_str=range_p)
+    elif s_type == "cboe_csv":
+        fetched_map = _fetch_cboe_csv_vix_series(src_url)
+    elif s_type == "nikkei_csv":
+        fetched_map = _fetch_nikkei_jniv_series(src_url)
+
+    if fetched_map:
+        merged = dict(db_map)
+        merged.update(fetched_map)
+        changed = _save_vix_series_to_db(vix_key, fetched_map)
+        if changed > 0:
+            _push_env_vix_db_if_safe()
+        return merged
+
+    return db_map
 
 
 def build_aligned_vix_payload(dates_list: list, selected_keys: list) -> dict:
@@ -449,39 +694,51 @@ def build_aligned_vix_payload(dates_list: list, selected_keys: list) -> dict:
 def fetch_taipei_weather_history(years_back: int = 5) -> dict:
     """
     【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
-    1. 修改目的：從 Open-Meteo 抓取台北（25.0330, 121.5654，timezone=Asia/Taipei）歷史及近期日均溫與累積雨量，
-       依連續日曆日計算每日氣候變化 Emoji 指示（❄️變冷、☀️回暖、🌧️下雨、🌤️雨停）並快取 30 分鐘。
-    2. 防呆防錯原因：合併 `archive-api.open-meteo.com/v1/archive`（多年歷史）與 `api.open-meteo.com/v1/forecast?past_days=14&forecast_days=1`（近期至當日），
-       以連續日曆日計算前日溫差（<= -2.5°C 變冷、>= +2.5°C 回暖）與前日雨量轉晴（前日 >= 1.0mm 且當日 < 1.0mm 雨停），避免跨週末交易日跳空誤判。
+    1. 修改目的：先讀取 `data_env_vix.db` 內台北歷史氣象，若已有多年歷史則僅向 Open-Meteo `forecast?past_days=14` 增補近 14 日；
+       若資料庫尚無歷史，則完整抓取 `archive` + `forecast` 並持久化至 `data_env_vix.db` 同步上傳 Google Drive。
+    2. 防呆防錯原因：以連續日曆日計算前日溫差（<= -2.5°C 變冷、>= +2.5°C 回暖）與前日雨量轉晴（前日 >= 1.0mm 且當日 < 1.0mm 雨停），
+       避免跨週末交易日跳空誤判。
     """
-    raw_daily = {}
+    db_weather = _load_weather_from_db(city="Taipei")
     now_tw = datetime.utcnow() + timedelta(hours=8)
-    start_str = (now_tw - timedelta(days=max(400, int(years_back) * 366))).strftime("%Y-%m-%d")
-    arch_end_str = (now_tw - timedelta(days=2)).strftime("%Y-%m-%d")
+    today_iso = now_tw.strftime("%Y-%m-%d")
+    max_db_date = max(db_weather.keys()) if db_weather else ""
 
-    # 1. 歷史歸檔 API
-    try:
-        arch_url = (
-            f"https://archive-api.open-meteo.com/v1/archive?"
-            f"latitude=25.0330&longitude=121.5654&start_date={start_str}&end_date={arch_end_str}"
-            f"&daily=temperature_2m_mean,precipitation_sum&timezone=Asia%2FTaipei"
-        )
-        res_a = requests.get(arch_url, headers=REQ_HEADERS, timeout=12)
-        if res_a.status_code == 200:
-            d_obj = (res_a.json() or {}).get("daily") or {}
-            times = d_obj.get("time") or []
-            t_means = d_obj.get("temperature_2m_mean") or []
-            rains = d_obj.get("precipitation_sum") or []
-            for dt_s, tm, rn in zip(times, t_means, rains):
-                if dt_s and tm is not None:
-                    raw_daily[str(dt_s)] = {
-                        "t_mean": float(tm),
-                        "rain": float(rn) if rn is not None else 0.0,
-                    }
-    except Exception:
-        pass
+    # 若資料庫已有超過 300 筆歷史且最新日期已是今日，直接回傳免重抓
+    if len(db_weather) >= 300 and max_db_date >= today_iso:
+        return db_weather
 
-    # 2. 近期 14 日至當日 API（覆蓋補齊最新日期）
+    raw_daily = {
+        d_s: {"t_mean": rec["t_mean"], "rain": rec["rain"]}
+        for d_s, rec in db_weather.items()
+    }
+
+    # 若資料庫尚無足夠多年歷史，才向 archive API 抓取完整歷史區間
+    if len(db_weather) < 300:
+        start_str = (now_tw - timedelta(days=max(400, int(years_back) * 366))).strftime("%Y-%m-%d")
+        arch_end_str = (now_tw - timedelta(days=2)).strftime("%Y-%m-%d")
+        try:
+            arch_url = (
+                f"https://archive-api.open-meteo.com/v1/archive?"
+                f"latitude=25.0330&longitude=121.5654&start_date={start_str}&end_date={arch_end_str}"
+                f"&daily=temperature_2m_mean,precipitation_sum&timezone=Asia%2FTaipei"
+            )
+            res_a = requests.get(arch_url, headers=REQ_HEADERS, timeout=12)
+            if res_a.status_code == 200:
+                d_obj = (res_a.json() or {}).get("daily") or {}
+                times = d_obj.get("time") or []
+                t_means = d_obj.get("temperature_2m_mean") or []
+                rains = d_obj.get("precipitation_sum") or []
+                for dt_s, tm, rn in zip(times, t_means, rains):
+                    if dt_s and tm is not None:
+                        raw_daily[str(dt_s)] = {
+                            "t_mean": float(tm),
+                            "rain": float(rn) if rn is not None else 0.0,
+                        }
+        except Exception:
+            pass
+
+    # 近期 14 日至當日 API（增補最新日期）
     try:
         fc_url = (
             "https://api.open-meteo.com/v1/forecast?"
@@ -504,7 +761,7 @@ def fetch_taipei_weather_history(years_back: int = 5) -> dict:
         pass
 
     if not raw_daily:
-        return {}
+        return db_weather
 
     sorted_dates = sorted(raw_daily.keys())
     out = {}
@@ -538,6 +795,10 @@ def fetch_taipei_weather_history(years_back: int = 5) -> dict:
         }
         prev_t = cur_t
         prev_r = cur_r
+
+    changed = _save_weather_to_db(out, city="Taipei")
+    if changed > 0:
+        _push_env_vix_db_if_safe()
 
     return out
 
