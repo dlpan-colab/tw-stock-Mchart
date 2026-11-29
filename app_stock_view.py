@@ -1,7 +1,7 @@
 """
 app_stock_view.py - 主頁籤 2「📈 個股」介面渲染模組
 (自 app.py 依邏輯職責拆分，維持上下雙複合選單、共用主圖與五大子頁籤互動機制，並整合四鍵同列與獨立代號輸入框)
-版本: 202611291530
+版本: 202611291630
 """
 
 import re
@@ -36,7 +36,7 @@ from ftch_vix import (
 )
 
 MODULE_NAME = "app_stock_view"
-MODULE_VERSION = "202611291530"
+MODULE_VERSION = "202611291630"
 
 
 def _on_direct_code_input_change():
@@ -69,9 +69,10 @@ def render_stock_tab(
 ):
     """
     【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
-    1. 修改目的：將「🌍 環境指標」次頁籤之「選擇顯示之全球 VIX 風險（波動率）指數...」標題、10 項 VIX Check Box
-       及「氣候變化指示（台北）」Check Box 文字大小全部統一為 `12px`（與資訊條 `全球VIX風險指數` 完全一致）。
-    2. 防呆防錯原因：透過 `.env-vix-cb-wrap` 容器錨點精準限定樣式範圍，不干擾其他頁籤元件；勾選狀態與資料抓取邏輯完整保留。
+    1. 修改目的：將「台北氣候變化」燈號與資訊條挪至共用主圖（`get_top_chart_html`）K 線 X 軸文字下方與主圖資訊條，
+       提前取得 `weather_payload` 傳入主圖並自動調整主圖高度，環境指標副圖專注顯示全球 VIX 風險指數。
+    2. 防呆防錯原因：「🌍 環境指標」次頁籤下方的 `☑️ 氣候變化指示（台北）` Check Box 與資料源網址完整保留於原位，
+       未勾選時主圖恢復原始高度且不觸發 Open-Meteo 請求。
     """
     auth_st = cloud_sync.get_auth_status()
     status_icon = "🟡" if auth_st == 2 else ("🔵" if auth_st == 1 else "⚪")
@@ -253,12 +254,23 @@ def render_stock_tab(
             except Exception:
                 pass
 
-        actual_top_h = int(
+        # 初始化台北氣候變化指示勾選狀態並提前對齊主圖交易日軸（供主圖 K 線 X 軸下方與頂部資訊條顯示）
+        if "env_weather_taipei_cb" not in st.session_state:
+            st.session_state["env_weather_taipei_cb"] = True
+        weather_enabled = bool(st.session_state.get("env_weather_taipei_cb", True))
+        trade_dates_list_all = [d.strftime("%Y-%m-%d") for d in df_res.index]
+        weather_payload = build_aligned_weather_payload(
+            dates_list=trade_dates_list_all,
+            enabled=weather_enabled,
+        )
+
+        base_top_h = int(
             getattr(getattr(fig_top, "layout", None), "height", None)
             or (296 if st.session_state.is_mobile_mode else 336)
         )
+        actual_top_h = base_top_h + (34 if weather_enabled else 0)
 
-        # 上半部共用主圖
+        # 上半部共用主圖（含台北氣候變化燈號與頂部氣候資訊條）
         top_html = get_top_chart_html(
             fig_top=fig_top,
             df=df_res,
@@ -266,8 +278,9 @@ def render_stock_tab(
             top_height=actual_top_h,
             initial_disp_days=st.session_state.disp_days,
             initial_end_idx=safe_end_idx,
+            weather_payload=weather_payload,
         )
-        components.html(top_html, height=actual_top_h + 62, scrolling=False)
+        components.html(top_html, height=actual_top_h + (78 if weather_enabled else 62), scrolling=False)
 
         # 五大獨立子頁籤：個股指標 / 籌碼 / 分點統計 / 分點日況 / 環境指標
         tab_tech, tab_chip, tab_broker_stats, tab_broker_daily, tab_env = st.tabs(
@@ -302,7 +315,7 @@ def render_stock_tab(
 
         is_gov_idx = is_tw_index_with_gov_brokers(pure_ticker)
         has_broker_support = (is_tw_stock_or_etf(pure_ticker) and not pure_ticker.startswith("^")) or is_gov_idx
-        trade_dates_tuple = tuple(d.strftime("%Y-%m-%d") for d in df_res.index)
+        trade_dates_tuple = tuple(trade_dates_list_all)
         end_date_label = trade_dates_tuple[safe_end_idx] if trade_dates_tuple else ""
         req_key = f"{pure_ticker}_{end_date_label}"
         include_60d = req_key in st.session_state.broker_60d_requests
@@ -372,33 +385,25 @@ def render_stock_tab(
             components.html(broker_daily_html, height=1320, scrolling=True)
 
         with tab_env:
-            # 初始化 10 項 VIX 風險指數與台北氣候變化指示 Check Box 狀態（跨標的保持不重置）
+            # 初始化 10 項 VIX 風險指數 Check Box 狀態（跨標的保持不重置）
             for item_meta in VIX_ITEMS_META:
                 cb_state_key = f"env_vix_cb_{item_meta['key']}"
                 if cb_state_key not in st.session_state:
                     st.session_state[cb_state_key] = bool(item_meta["default"]) if item_meta.get("supported", False) else False
-            if "env_weather_taipei_cb" not in st.session_state:
-                st.session_state["env_weather_taipei_cb"] = True
 
             selected_vix_keys = [
                 item_meta["key"]
                 for item_meta in VIX_ITEMS_META
                 if item_meta.get("supported", False) and bool(st.session_state.get(f"env_vix_cb_{item_meta['key']}", False))
             ]
-            weather_enabled = bool(st.session_state.get("env_weather_taipei_cb", True))
 
-            trade_dates_list_env = [d.strftime("%Y-%m-%d") for d in df_res.index]
-            with st.spinner("正在載入已勾選之全球 VIX 風險指數與台北氣候變化..."):
+            with st.spinner("正在載入已勾選之全球 VIX 風險指數..."):
                 vix_payload = build_aligned_vix_payload(
-                    dates_list=trade_dates_list_env,
+                    dates_list=trade_dates_list_all,
                     selected_keys=selected_vix_keys,
                 )
-                weather_payload = build_aligned_weather_payload(
-                    dates_list=trade_dates_list_env,
-                    enabled=weather_enabled,
-                )
 
-            env_h = 350 if st.session_state.is_mobile_mode else 380
+            env_h = 340 if st.session_state.is_mobile_mode else 370
             env_html = get_env_vix_tab_html(
                 df=df_res,
                 chart_id=chart_id,
@@ -406,14 +411,9 @@ def render_stock_tab(
                 env_height=env_h,
                 initial_disp_days=st.session_state.disp_days,
                 initial_end_idx=safe_end_idx,
-                weather_payload=weather_payload,
             )
             components.html(env_html, height=env_h + 125, scrolling=False)
 
-            # 【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
-            # 1. 修改目的：將「選擇顯示之全球 VIX 風險（波動率）指數...」標題、10 項 VIX Check Box
-            #    及「氣候變化指示（台北）」Check Box 文字大小統一為 `12px`（與資訊條 `全球VIX風險指數` 完全一致）。
-            # 2. 防呆防錯原因：使用容器錨點 `.env-vix-cb-wrap` 限定作用範圍，避免影響頁面其他控制項。
             st.markdown(
                 """
                 <style>
