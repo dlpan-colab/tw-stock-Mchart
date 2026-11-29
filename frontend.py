@@ -1,14 +1,14 @@
 """
 frontend.py - 前端 HTML/CSS 渲染模組（主圖、指標、環境指標、籌碼與分點總入口）
 (依邏輯職責拆分為 frnt_broker.py 與本主圖/指標/環境指標/籌碼渲染總入口，維持 100% 向後相容匯出)
-版本: 202611291525
+版本: 202611291550
 """
 
 import json
 import pandas as pd
 
 MODULE_NAME = "frontend"
-MODULE_VERSION = "202611291525"
+MODULE_VERSION = "202611291550"
 
 from frnt_broker import (
     COMMON_CSS,
@@ -21,7 +21,7 @@ from frnt_broker import (
 )
 
 
-def get_legend_html(version_tag: str = "202611291525") -> str:
+def get_legend_html(version_tag: str = "202611291550") -> str:
     """
     【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
     1. 修改目的：依需求縮減頂部圖例區塊，僅保留 `📌 圖例說明： ▲ 周轉≥10% ｜ ▼ 周轉≥20%` 單行顯示，
@@ -239,10 +239,9 @@ def get_tech_tab_html(fig_btm, df: pd.DataFrame, chart_id: str, tech_height: int
 def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env_height: int = 340, initial_disp_days: int = 20, initial_end_idx: int = None, weather_payload: dict = None) -> str:
     """
     【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
-    1. 修改目的：將「台北氣候變化」帶狀區移至 X 軸日期文字（如 `11月`）正下方（`yref='paper', y0=-0.185, y1=-0.068`），
-       加深氣候 Emoji 顏色與底色（`color:'#0f172a'`、`cliponaxis:false`、底色 `rgba(226,232,240,0.92)`），並將副圖名稱
-       `全球 VIX 風險（波動率）指數` 與 `台北氣候變化` 字體統一設為 `12px`（與資訊條 `全球VIX風險指數` 完全一致）。
-    2. 防呆防錯原因：設定 `cliponaxis:false` 避免負 `paper` 區間的氣候 Emoji 被軸框裁切，且雙軸（`yaxis` 與 `yaxis2`）動態縮放完整保留。
+    1. 修改目的：為 `yaxis3`（台北氣候變化 Emoji 標記軸）補上 `overlaying:'y', side:'left'`，解決 `yaxis3` 未設 `overlaying` 時搶佔預設 `xaxis` 綁定
+       而導致主軸 `y` 與次軸 `y2`（全球 VIX 折線圖）被隱藏不渲染之問題。
+    2. 防呆防錯原因：維持 X 軸文字下方氣候帶狀區（`y0=-0.185, y1=-0.068`）、加深 Emoji 渲染與 `12px` 副圖標題，確保 VIX 雙軸折線與氣候 Emoji 同時清晰顯示。
     """
     n_pts = len(df)
     end_idx = n_pts - 1 if initial_end_idx is None else initial_end_idx
@@ -422,7 +421,8 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
             },
             yaxis3:{
                 title:{text:''},
-                domain:[0.0,1.0],
+                overlaying:'y',
+                side:'left',
                 range:[0,1],
                 fixedrange:true,
                 showticklabels:false,
