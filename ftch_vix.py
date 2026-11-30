@@ -1,7 +1,7 @@
 """
-ftch_vix.py - 全球主要市場與商品 VIX 波動率（風險）指數及台北氣候變化抓取、SQLite 持久化與時間軸對齊模組 
+ftch_vix.py - 全球主要市場與商品 VIX 波動率（風險）指數及台北氣候變化抓取、SQLite 持久化與時間軸對齊模組
 (專責抓取全球 VIX 風險指數與台北氣候變化，儲存於 data_env_vix.db 並與 Google Drive StockApp 雙向同步)
-版本: 202611291540
+版本: 202611302330
 """
 
 import io
@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 import cloud_sync
 
 MODULE_NAME = "ftch_vix"
-MODULE_VERSION = "202611291540"
+MODULE_VERSION = "202611302330"
 
 REQ_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
@@ -27,7 +27,6 @@ REQ_HEADERS = {
 WEATHER_SOURCE_URL = "https://open-meteo.com/en/docs/historical-weather-api"
 ENV_VIX_DB_NAME = "data_env_vix.db"
 ENV_VIX_DB_PATH = Path(ENV_VIX_DB_NAME)
-
 _ENV_DB_LOCK = threading.RLock()
 _ENV_DB_PULLED_THIS_SESSION = False
 _ENV_DB_CLOUD_UNREACHABLE = False
@@ -163,6 +162,27 @@ VIX_ITEMS_META = [
 VIX_META_BY_KEY = {item["key"]: item for item in VIX_ITEMS_META}
 
 
+def _split_weather_icons(raw_icon: str, status_text: str = "") -> tuple:
+    """
+    【修訂說明 2026-11-30】【修改目的與防呆防錯原因】：
+    1. 修改目的：將單日氣候圖示拆分為 `(temp_icon, rain_icon)` 兩列，避免同日同時下雨又變冷時雙符號擠向鄰日。
+    2. 防呆防錯原因：相容既有資料庫 `icon` 與 `status_text` 欄位，無須更動 SQLite 結構即可分離上下兩列圖示。
+    """
+    ic = str(raw_icon or "")
+    st_s = str(status_text or "")
+    t_ic = ""
+    r_ic = ""
+    if "❄️" in ic or "變冷" in st_s:
+        t_ic = "❄️"
+    elif "☀️" in ic or "回暖" in st_s:
+        t_ic = "☀️"
+    if "🌧️" in ic or "🌧" in ic or "下雨" in st_s:
+        r_ic = "🌧️"
+    elif "🌤️" in ic or "🌤" in ic or "雨停" in st_s:
+        r_ic = "🌤️"
+    return t_ic, r_ic
+
+
 def _ensure_env_vix_db_ready() -> sqlite3.Connection:
     """
     【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
@@ -186,7 +206,7 @@ def _ensure_env_vix_db_ready() -> sqlite3.Connection:
                 _ENV_DB_CLOUD_UNREACHABLE = True
             _ENV_DB_PULLED_THIS_SESSION = True
 
-        # 若本地残留無效空檔，先移除再重建合法 SQLite
+        # 若本地殘留無效空檔，先移除再重建合法 SQLite
         if ENV_VIX_DB_PATH.exists() and ENV_VIX_DB_PATH.stat().st_size < 100:
             try:
                 ENV_VIX_DB_PATH.unlink()
@@ -312,10 +332,13 @@ def _load_weather_from_db(city: str = "Taipei") -> dict:
                 )
                 for d_str, tm, rn, ic, st_txt in cur.fetchall():
                     if d_str and tm is not None:
+                        t_ic, r_ic = _split_weather_icons(ic, st_txt)
                         out[str(d_str)] = {
                             "t_mean": round(float(tm), 1),
                             "rain": round(float(rn or 0.0), 1),
                             "icon": str(ic or ""),
+                            "temp_icon": t_ic,
+                            "rain_icon": r_ic,
                             "status_text": str(st_txt or "平穩"),
                         }
             finally:
@@ -501,6 +524,7 @@ def _fetch_taifex_vix_series(years_back: int = 2) -> dict:
     start_dt = now_tw - timedelta(days=max(400, int(years_back) * 370))
     cur_end = now_tw.date()
     min_start = start_dt.date()
+
     while cur_end >= min_start:
         cur_start = max(min_start, cur_end - timedelta(days=175))
         s_str = cur_start.strftime("%Y/%m/%d")
@@ -574,6 +598,7 @@ def _fetch_taifex_vix_series(years_back: int = 2) -> dict:
                 pass
 
         cur_end = cur_start - timedelta(days=1)
+
     return out
 
 
@@ -607,6 +632,7 @@ def fetch_single_vix_history(vix_key: str) -> dict:
     symbol = meta.get("symbol", "")
     src_url = meta.get("source_url", "")
     fetched_map = {}
+
     if s_type == "taifex":
         fetched_map = _fetch_taifex_vix_series(years_back=3)
     elif s_type == "yahoo":
@@ -636,22 +662,25 @@ def build_aligned_vix_payload(dates_list: list, selected_keys: list) -> dict:
     """
     selected_set = set(selected_keys or [])
     aligned_series = []
+
     for meta in VIX_ITEMS_META:
         k = meta["key"]
         if k not in selected_set or not meta.get("supported", False):
             continue
         raw_map = fetch_single_vix_history(k)
         if not raw_map:
-            aligned_series.append({
-                "key": k,
-                "label": meta["label"],
-                "code": meta["code"],
-                "full_name": meta["full_name"],
-                "color": meta["color"],
-                "source_url": meta["source_url"],
-                "values": [None] * len(dates_list),
-                "has_data": False,
-            })
+            aligned_series.append(
+                {
+                    "key": k,
+                    "label": meta["label"],
+                    "code": meta["code"],
+                    "full_name": meta["full_name"],
+                    "color": meta["color"],
+                    "source_url": meta["source_url"],
+                    "values": [None] * len(dates_list),
+                    "has_data": False,
+                }
+            )
             continue
 
         sorted_hist_dates = sorted(raw_map.keys())
@@ -672,16 +701,18 @@ def build_aligned_vix_payload(dates_list: list, selected_keys: list) -> dict:
             if last_val is not None:
                 valid_cnt += 1
 
-        aligned_series.append({
-            "key": k,
-            "label": meta["label"],
-            "code": meta["code"],
-            "full_name": meta["full_name"],
-            "color": meta["color"],
-            "source_url": meta["source_url"],
-            "values": vals,
-            "has_data": (valid_cnt > 0),
-        })
+        aligned_series.append(
+            {
+                "key": k,
+                "label": meta["label"],
+                "code": meta["code"],
+                "full_name": meta["full_name"],
+                "color": meta["color"],
+                "source_url": meta["source_url"],
+                "values": vals,
+                "has_data": (valid_cnt > 0),
+            }
+        )
 
     return {
         "dates": list(dates_list or []),
@@ -693,11 +724,10 @@ def build_aligned_vix_payload(dates_list: list, selected_keys: list) -> dict:
 @st.cache_data(ttl=1800, show_spinner=False)
 def fetch_taipei_weather_history(years_back: int = 5) -> dict:
     """
-    【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
-    1. 修改目的：先讀取 `data_env_vix.db` 內台北歷史氣象，若已有多年歷史則僅向 Open-Meteo `forecast?past_days=14` 增補近 14 日；
-       若資料庫尚無歷史，則完整抓取 `archive` + `forecast` 並持久化至 `data_env_vix.db` 同步上傳 Google Drive。
-    2. 防呆防錯原因：以連續日曆日計算前日溫差（<= -2.5°C 變冷、>= +2.5°C 回暖）與前日雨量轉晴（前日 >= 1.0mm 且當日 < 1.0mm 雨停），
-       避免跨週末交易日跳空誤判。
+    【修訂說明 2026-11-30】【修改目的與防呆防錯原因】：
+    1. 修改目的：回傳結果新增獨立 `temp_icon`（上一列：❄️變冷 / ☀️回暖）與 `rain_icon`（下一列：🌧️下雨 / 🌤️雨停），
+       供主圖灰色氣候帶上下二列垂直對齊繪製，避免同日雙符號並排擠向鄰日。
+    2. 防呆防錯原因：保留原有 `icon` 合併字串與資料庫欄位，確保舊庫快取與歷史資料無縫相容。
     """
     db_weather = _load_weather_from_db(city="Taipei")
     now_tw = datetime.utcnow() + timedelta(hours=8)
@@ -770,20 +800,26 @@ def fetch_taipei_weather_history(years_back: int = 5) -> dict:
     for dt_s in sorted_dates:
         cur_t = raw_daily[dt_s]["t_mean"]
         cur_r = raw_daily[dt_s]["rain"]
+        t_ic = ""
+        r_ic = ""
         icons = []
         labels = []
         if prev_t is not None:
             dt_diff = cur_t - prev_t
             if dt_diff <= -2.5:
+                t_ic = "❄️"
                 icons.append("❄️")
                 labels.append("❄️變冷")
             elif dt_diff >= 2.5:
+                t_ic = "☀️"
                 icons.append("☀️")
                 labels.append("☀️回暖")
         if cur_r >= 1.0:
+            r_ic = "🌧️"
             icons.append("🌧️")
             labels.append("🌧️下雨")
         elif prev_r is not None and prev_r >= 1.0 and cur_r < 1.0:
+            r_ic = "🌤️"
             icons.append("🌤️")
             labels.append("🌤️雨停")
 
@@ -791,6 +827,8 @@ def fetch_taipei_weather_history(years_back: int = 5) -> dict:
             "t_mean": round(cur_t, 1),
             "rain": round(cur_r, 1),
             "icon": "".join(icons),
+            "temp_icon": t_ic,
+            "rain_icon": r_ic,
             "status_text": " ".join(labels) if labels else "平穩",
         }
         prev_t = cur_t
@@ -805,9 +843,10 @@ def fetch_taipei_weather_history(years_back: int = 5) -> dict:
 
 def build_aligned_weather_payload(dates_list: list, enabled: bool = True) -> dict:
     """
-    【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
-    1. 修改目的：將台北每日氣候變化資料對齊主圖 K 線交易日軸 `dates_list`，供前端於環境指標副圖底部繪製 Emoji 標記與資訊條顯示。
-    2. 防呆防錯原因：當 `enabled=False`（未勾選氣候變化指示）時直接回傳 `enabled: False` 與空列表，不觸發任何 API 請求與繪圖。
+    【修訂說明 2026-11-30】【修改目的與防呆防錯原因】：
+    1. 修改目的：輸出項目包含 `temp_icon`（上一列：❄️變冷 / ☀️回暖）與 `rain_icon`（下一列：🌧️下雨 / 🌤️雨停），
+       供前端於灰色氣候帶分上下二列渲染，確保單日雙變化精準對齊該日 K 棒不擠位。
+    2. 防呆防錯原因：保留 `icon` 合併字串向後相容；當 `enabled=False` 時直接回傳空列表不發起 API 請求。
     """
     if not enabled:
         return {"enabled": False, "items": [], "source_url": WEATHER_SOURCE_URL}
@@ -817,21 +856,33 @@ def build_aligned_weather_payload(dates_list: list, enabled: bool = True) -> dic
     for d_iso in (dates_list or []):
         rec = w_map.get(d_iso)
         if rec:
-            items.append({
-                "date": d_iso,
-                "t_mean": rec["t_mean"],
-                "rain": rec["rain"],
-                "icon": rec["icon"],
-                "status_text": rec["status_text"],
-            })
+            t_ic = rec.get("temp_icon")
+            r_ic = rec.get("rain_icon")
+            if t_ic is None or r_ic is None:
+                t_ic, r_ic = _split_weather_icons(rec.get("icon", ""), rec.get("status_text", ""))
+            items.append(
+                {
+                    "date": d_iso,
+                    "t_mean": rec["t_mean"],
+                    "rain": rec["rain"],
+                    "icon": rec["icon"],
+                    "temp_icon": t_ic,
+                    "rain_icon": r_ic,
+                    "status_text": rec["status_text"],
+                }
+            )
         else:
-            items.append({
-                "date": d_iso,
-                "t_mean": None,
-                "rain": None,
-                "icon": "",
-                "status_text": "無資料",
-            })
+            items.append(
+                {
+                    "date": d_iso,
+                    "t_mean": None,
+                    "rain": None,
+                    "icon": "",
+                    "temp_icon": "",
+                    "rain_icon": "",
+                    "status_text": "無資料",
+                }
+            )
 
     return {
         "enabled": True,
