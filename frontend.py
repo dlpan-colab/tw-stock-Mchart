@@ -1,14 +1,14 @@
 """
-frontend.py - 前端 HTML/CSS 渲染模組（主圖、指標、環境指標、籌碼與分點總入口） 
+frontend.py - 前端 HTML/CSS 渲染模組（主圖、指標、環境指標、籌碼與分點總入口）
 (依邏輯職責拆分為 frnt_broker.py 與本主圖/指標/環境指標/籌碼渲染總入口，維持 100% 向後相容匯出)
-版本: 202611291625
+版本: 202611302245
 """
 
 import json
 import pandas as pd
 
 MODULE_NAME = "frontend"
-MODULE_VERSION = "202611291625"
+MODULE_VERSION = "202611302245"
 
 from frnt_broker import (
     COMMON_CSS,
@@ -21,7 +21,7 @@ from frnt_broker import (
 )
 
 
-def get_legend_html(version_tag: str = "202611291625") -> str:
+def get_legend_html(version_tag: str = "202611302245") -> str:
     """
     【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
     1. 修改目的：依需求縮減頂部圖例區塊，僅保留 `📌 圖例說明： ▲ 周轉≥10% ｜ ▼ 周轉≥20%` 單行顯示，
@@ -59,11 +59,11 @@ function fmtDiff(v,d){if(v===null||v===undefined||isNaN(v))return'-';var n=Numbe
 
 def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int = 270, initial_disp_days: int = 20, initial_end_idx: int = None, weather_payload: dict = None) -> str:
     """
-    【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
-    1. 修改目的：新增 `weather_payload` 參數；勾選「氣候變化指示（台北）」時，在主圖 K 線 X 軸日期文字正下方繪製「台北氣候變化」灰色帶狀區
-       與每日 Emoji 燈號，並同步於主圖頂部資訊條顯示當日氣溫與氣候狀態。
-    2. 防呆防錯原因：透過 `baseAnns` 完整保留 `pTop.layout.annotations` 原有波段 `〔頭〕`／`〔底〕` 轉折標記，僅疊加可視範圍之氣候 Emoji；
-       未勾選時不增加底部留白，維持原有主圖高度與跨圖同步邏輯。
+    【修訂說明 2026-11-30】【修改目的與防呆防錯原因】：
+    1. 修改目的：配合手機版左右留白收窄為 `l=44, r=4`，當 `pTop.layout.margin.l < 60`（手機緊湊模式）時，
+       不再強制撐開左邊距為 `84px`，並將「台北氣候變化」短標改置於灰色氣候帶最左端內側（`x=0.006, xanchor='left'`），
+       使主圖 K 線 X 軸水平起訖範圍與「個股指標」、「籌碼」完全垂直對齊。
+    2. 防呆防錯原因：桌機版（`l >= 60`）仍維持外側靠右標籤（`x=-0.008`），且 `baseAnns` 完整保留波段 `〔頭〕`／`〔底〕` 轉折標記。
     """
     n_pts = len(df)
     end_idx = n_pts - 1 if initial_end_idx is None else initial_end_idx
@@ -94,19 +94,29 @@ def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int
         var lineX=document.getElementById('__CID___line_x'),lineY=document.getElementById('__CID___line_y');
         bindNoLongPress(elTop);
         var baseAnns=Array.isArray(pTop.layout.annotations)?pTop.layout.annotations.slice():[];
+        var isCompactMargin=Boolean(pTop.layout&&pTop.layout.margin&&Number(pTop.layout.margin.l)<60);
         function buildTopAnnotations(r0,r1){
             var anns=baseAnns.slice();
             if(weatherEnabled){
-                anns.push({
-                    x:-0.008,y:-0.142,xref:'paper',yref:'paper',xanchor:'right',yanchor:'middle',
-                    text:'<b>台北氣候變化</b>',
-                    font:{size:12,color:'#0f172a'},bgcolor:'rgba(255,255,255,0.92)',borderpad:1,showarrow:false
-                });
+                if(isCompactMargin){
+                    anns.push({
+                        x:0.006,y:-0.142,xref:'paper',yref:'paper',xanchor:'left',yanchor:'middle',
+                        text:'<b>台北氣候</b>',
+                        font:{size:10.5,color:'#0f172a'},bgcolor:'rgba(255,255,255,0.86)',borderpad:1,showarrow:false
+                    });
+                }else{
+                    anns.push({
+                        x:-0.008,y:-0.142,xref:'paper',yref:'paper',xanchor:'right',yanchor:'middle',
+                        text:'<b>台北氣候變化</b>',
+                        font:{size:12,color:'#0f172a'},bgcolor:'rgba(255,255,255,0.92)',borderpad:1,showarrow:false
+                    });
+                }
                 if(weatherItems.length>0){
                     var s=Math.max(0,Math.ceil(r0)),e=Math.min(totalPoints-1,Math.floor(r1));
                     var span=Math.max(1,e-s+1);
                     var step=span>90?Math.ceil(span/90):1;
                     for(var i=s;i<=e;i+=step){
+                        if(isCompactMargin&&i<=s+1)continue;
                         var it=(i<weatherItems.length)?weatherItems[i]:null;
                         var ic=(it&&it.icon)?String(it.icon):'';
                         if(ic){
@@ -161,7 +171,9 @@ def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int
         pTop.layout.yaxis.range=b0.p;if(pTop.layout.yaxis2){pTop.layout.yaxis2.range=b0.v;pTop.layout.yaxis2.tick0=0;}
         if(weatherEnabled){
             pTop.layout.margin=pTop.layout.margin||{};
-            pTop.layout.margin.l=Math.max(Number(pTop.layout.margin.l)||60,84);
+            if(!isCompactMargin){
+                pTop.layout.margin.l=Math.max(Number(pTop.layout.margin.l)||60,84);
+            }
             pTop.layout.margin.b=Math.max(Number(pTop.layout.margin.b)||28,58);
             pTop.layout.margin.autoexpand=false;
             pTop.layout.shapes=Array.isArray(pTop.layout.shapes)?pTop.layout.shapes.slice():[];
@@ -199,7 +211,7 @@ def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int
             function onMove(e){var cx=(e.touches&&e.touches.length>0)?e.touches[0].clientX:e.clientX;if(cx===undefined)return;
                 var rect=elTop.getBoundingClientRect(),relX=cx-rect.left,xa=elTop._fullLayout?elTop._fullLayout.xaxis:null,ya=elTop._fullLayout?elTop._fullLayout.yaxis:null;
                 if(!xa||typeof xa.p2c!=='function')return;
-                var pL=xa._offset??80,pLen=xa._length??(rect.width-pL-15);if(relX<pL||relX>pL+pLen)return;
+                var pL=xa._offset??44,pLen=xa._length??(rect.width-pL-4);if(relX<pL||relX>pL+pLen)return;
                 var idx=Math.round(xa.p2c(relX-pL));
                 if(idx>=0&&idx<totalPoints){renderInfo(idx);lineX.style.left=(xa.c2p(idx)+pL)+'px';lineX.style.display='block';
                     if(ya&&typeof ya.c2p==='function'&&closes[idx]!=null){lineY.style.top=(ya.c2p(closes[idx])+(ya._offset||0))+'px';lineY.style.display='block';}
@@ -227,9 +239,8 @@ def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int
 
 def get_tech_tab_html(fig_btm, df: pd.DataFrame, chart_id: str, tech_height: int = 540, initial_disp_days: int = 20, initial_end_idx: int = None) -> str:
     """
-    【修訂說明 2026-11-26】【修改目的與防呆防錯原因】：
-    1. 修改目的：於指標圖表容器（`#__CID___tech`）下方複製渲染一份底部資訊條（`#__CID___info_tech_btm`），
-       讓手機直向畫面捲動至最下方指標時仍可直接檢視 KD / OBV / MACD / 乖離率即時數值。
+    【修訂說明 2026-11-30】【修改目的與防呆防錯原因】：
+    1. 修改目的：同步將個股指標十字準線預設 `_offset` fallback 調整為 `44`／`4`，配合收窄左右留白後的手機與桌機雙端對齊。
     2. 防呆防錯原因：於 `renderInfo(idx)` 同步寫入頂部與底部資訊條，確保滑動十字準線與跨圖同步時上下完全一致。
     """
     n_pts = len(df)
@@ -272,12 +283,12 @@ def get_tech_tab_html(fig_btm, df: pd.DataFrame, chart_id: str, tech_height: int
                 if(msg.type==='MCHART_SYNC_XRANGE'&&!isUpdating){isUpdating=true;currentR0=msg.r0;currentR1=msg.r1;
                     var upd={};for(var i=1;i<=4;i++)upd[(i===1?'xaxis':'xaxis'+i)+'.range']=[currentR0,currentR1];
                     Plotly.relayout(elTech,upd).finally(function(){setTimeout(function(){isUpdating=false;},8);});
-                }else if(msg.type==='MCHART_SYNC_FOCUS'){if(msg.showLine&&msg.idx>=0){renderInfo(msg.idx);var xa=elTech._fullLayout?elTech._fullLayout.xaxis:null;if(xa&&typeof xa.c2p==='function'){lineTech.style.left=(xa.c2p(msg.idx)+(xa._offset||80))+'px';lineTech.style.display='block';}} else lineTech.style.display='none';
+                }else if(msg.type==='MCHART_SYNC_FOCUS'){if(msg.showLine&&msg.idx>=0){renderInfo(msg.idx);var xa=elTech._fullLayout?elTech._fullLayout.xaxis:null;if(xa&&typeof xa.c2p==='function'){lineTech.style.left=(xa.c2p(msg.idx)+(xa._offset||44))+'px';lineTech.style.display='block';}} else lineTech.style.display='none';
                 }
             });
             function onMove(e){var cx=(e.touches&&e.touches.length>0)?e.touches[0].clientX:e.clientX;if(cx===undefined)return;
                 var rect=elTech.getBoundingClientRect(),relX=cx-rect.left,xa=elTech._fullLayout?elTech._fullLayout.xaxis:null;
-                if(!xa||typeof xa.p2c!=='function')return;var pL=xa._offset??80,pLen=xa._length??(rect.width-pL-15);if(relX<pL||relX>pL+pLen)return;
+                if(!xa||typeof xa.p2c!=='function')return;var pL=xa._offset??44,pLen=xa._length??(rect.width-pL-4);if(relX<pL||relX>pL+pLen)return;
                 var idx=Math.round(xa.p2c(relX-pL));
                 if(idx>=0&&idx<totalPoints){renderInfo(idx);lineTech.style.left=(xa.c2p(idx)+pL)+'px';lineTech.style.display='block';broadcastToSiblings({type:'MCHART_SYNC_FOCUS',idx:idx,showLine:true});}
             }
@@ -305,9 +316,9 @@ def get_tech_tab_html(fig_btm, df: pd.DataFrame, chart_id: str, tech_height: int
 
 def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env_height: int = 340, initial_disp_days: int = 20, initial_end_idx: int = None, weather_payload: dict = None) -> str:
     """
-    【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
-    1. 修改目的：台北氣候變化燈號及資訊條已移至主圖（`get_top_chart_html`），環境指標副圖專注顯示全球 VIX 風險指數折線與數值，
-       移除重複的氣候帶狀區與資訊條文字。
+    【修訂說明 2026-11-30】【修改目的與防呆防錯原因】：
+    1. 修改目的：手機版（`window.innerWidth <= 768`）環境指標副圖同步收窄左右留白為 `l=44, r=4`（桌機版維持 `l:60, r:15`），
+       確保「🌍 環境指標」折線圖與主圖 K 線 X 軸水平範圍上下垂直對齊。
     2. 防呆防錯原因：保留 `weather_payload` 簽名參數維持向後相容，VIX 雙軸（`y` 與 `y2`）動態縮放與跨圖同步邏輯完整保留。
     """
     n_pts = len(df)
@@ -338,6 +349,8 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
         var rootEl=document.getElementById('__CID___env_root'),elEnv=document.getElementById('__CID___env');
         var infoEnv=document.getElementById('__CID___info_env'),infoEnvBtm=document.getElementById('__CID___info_env_btm');
         var lineEnv=document.getElementById('__CID___line_env');
+        var isNarrow=(window.innerWidth||400)<=768;
+        var envMarginL=isNarrow?44:60,envMarginR=isNarrow?4:15,envTickSz=isNarrow?10:11;
         bindNoLongPress(elEnv);
         function isSecAxisSeries(s){
             if(!s)return false;
@@ -410,7 +423,7 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
             dragmode:'pan',
             showlegend:false,
             height:Number(__ENV_H__)||340,
-            margin:{l:60,r:15,t:12,b:28,autoexpand:false},
+            margin:{l:envMarginL,r:envMarginR,t:12,b:28,autoexpand:false},
             xaxis:{
                 type:'category',
                 range:[currentR0,currentR1],
@@ -427,7 +440,7 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
                 range:yb0.y1,
                 fixedrange:true,
                 showspikes:false,
-                tickfont:{size:11}
+                tickfont:{size:envTickSz}
             },
             yaxis2:{
                 title:{text:''},
@@ -476,7 +489,7 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
                         renderInfo(msg.idx);
                         var xa=elEnv._fullLayout?elEnv._fullLayout.xaxis:null;
                         if(xa&&typeof xa.c2p==='function'){
-                            lineEnv.style.left=(xa.c2p(msg.idx)+(xa._offset||60))+'px';
+                            lineEnv.style.left=(xa.c2p(msg.idx)+(xa._offset||envMarginL))+'px';
                             lineEnv.style.display='block';
                         }
                     }else{
@@ -489,7 +502,7 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
                 if(cx===undefined)return;
                 var rect=elEnv.getBoundingClientRect(),relX=cx-rect.left,xa=elEnv._fullLayout?elEnv._fullLayout.xaxis:null;
                 if(!xa||typeof xa.p2c!=='function')return;
-                var pL=xa._offset??60,pLen=xa._length??(rect.width-pL-15);
+                var pL=xa._offset??envMarginL,pLen=xa._length??(rect.width-pL-envMarginR);
                 if(relX<pL||relX>pL+pLen)return;
                 var idx=Math.round(xa.p2c(relX-pL));
                 if(idx>=0&&idx<totalPoints){
@@ -523,9 +536,9 @@ def get_env_vix_tab_html(df: pd.DataFrame, chart_id: str, vix_payload: dict, env
 
 def get_chip_tab_html(fig_btm, df: pd.DataFrame, chart_id: str, chip_height: int = 780, initial_disp_days: int = 20, initial_end_idx: int = None, m1_thresh: int = 1000, m2_thresh: int = 400) -> str:
     """
-    【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
-    1. 修改目的：籌碼頂／底資訊條同步新增顯示「季融券維持率（洋紅色 `#c0392b`）」，大盤（`^TWII`）、櫃買（`^TWOII`）與個股／ETF 皆完整呈現長期與季別之融資／融券維持率，且顏色與副圖折線、標題完全一致。
-    2. 防呆防錯原因：透過 `_series_to_json_nullable(df, 'Short_Maint_60D_Pct', n_pts)` 傳遞資料，缺值日平滑顯示 `-`。
+    【修訂說明 2026-11-30】【修改目的與防呆防錯原因】：
+    1. 修改目的：同步將籌碼十字準線預設 `_offset` fallback 調整為 `44`／`4`，配合收窄左右留白後的手機與桌機雙端對齊。
+    2. 防呆防錯原因：維持大盤（`^TWII`）、櫃買（`^TWOII`）與個股／ETF 完整長期與季別之融資／融券維持率顯示與動態 `xaxis\d*` 同步。
     """
     n_pts = len(df)
     end_idx = n_pts - 1 if initial_end_idx is None else initial_end_idx
@@ -601,12 +614,12 @@ def get_chip_tab_html(fig_btm, df: pd.DataFrame, chart_id: str, chip_height: int
                 if(msg.type==='MCHART_SYNC_XRANGE'&&!isUpdating){if(Math.abs(msg.r0-currentR0)<0.0005&&Math.abs(msg.r1-currentR1)<0.0005)return;
                     isUpdating=true;currentR0=msg.r0;currentR1=msg.r1;
                     Plotly.relayout(elChip,buildRangeUpdate(currentR0,currentR1)).finally(function(){setTimeout(function(){isUpdating=false;},5);});
-                }else if(msg.type==='MCHART_SYNC_FOCUS'){if(msg.showLine&&msg.idx>=0){renderInfo(msg.idx);var xa=elChip._fullLayout?elChip._fullLayout.xaxis:null;if(xa&&typeof xa.c2p==='function'){lineChip.style.left=(xa.c2p(msg.idx)+(xa._offset||80))+'px';lineChip.style.display='block';}} else lineChip.style.display='none';
+                }else if(msg.type==='MCHART_SYNC_FOCUS'){if(msg.showLine&&msg.idx>=0){renderInfo(msg.idx);var xa=elChip._fullLayout?elChip._fullLayout.xaxis:null;if(xa&&typeof xa.c2p==='function'){lineChip.style.left=(xa.c2p(msg.idx)+(xa._offset||44))+'px';lineChip.style.display='block';}} else lineChip.style.display='none';
                 }
             });
             function onMove(e){var cx=(e.touches&&e.touches.length>0)?e.touches[0].clientX:e.clientX;if(cx===undefined)return;
                 var rect=elChip.getBoundingClientRect(),relX=cx-rect.left,xa=elChip._fullLayout?elChip._fullLayout.xaxis:null;
-                if(!xa||typeof xa.p2c!=='function')return;var pL=xa._offset??80,pLen=xa._length??(rect.width-pL-15);if(relX<pL||relX>pL+pLen)return;
+                if(!xa||typeof xa.p2c!=='function')return;var pL=xa._offset??44,pLen=xa._length??(rect.width-pL-4);if(relX<pL||relX>pL+pLen)return;
                 var idx=Math.round(xa.p2c(relX-pL));
                 if(idx>=0&&idx<totalPoints){renderInfo(idx);lineChip.style.left=(xa.c2p(idx)+pL)+'px';lineChip.style.display='block';broadcastToSiblings({type:'MCHART_SYNC_FOCUS',idx:idx,showLine:true});}
             }
