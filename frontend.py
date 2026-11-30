@@ -1,14 +1,14 @@
 """
 frontend.py - 前端 HTML/CSS 渲染模組（主圖、指標、環境指標、籌碼與分點總入口）
 (依邏輯職責拆分為 frnt_broker.py 與本主圖/指標/環境指標/籌碼渲染總入口，維持 100% 向後相容匯出)
-版本: 202611302245
+版本: 202611302255
 """
 
 import json
 import pandas as pd
 
 MODULE_NAME = "frontend"
-MODULE_VERSION = "202611302245"
+MODULE_VERSION = "202611302255"
 
 from frnt_broker import (
     COMMON_CSS,
@@ -21,7 +21,7 @@ from frnt_broker import (
 )
 
 
-def get_legend_html(version_tag: str = "202611302245") -> str:
+def get_legend_html(version_tag: str = "202611302255") -> str:
     """
     【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
     1. 修改目的：依需求縮減頂部圖例區塊，僅保留 `📌 圖例說明： ▲ 周轉≥10% ｜ ▼ 周轉≥20%` 單行顯示，
@@ -60,10 +60,10 @@ function fmtDiff(v,d){if(v===null||v===undefined||isNaN(v))return'-';var n=Numbe
 def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int = 270, initial_disp_days: int = 20, initial_end_idx: int = None, weather_payload: dict = None) -> str:
     """
     【修訂說明 2026-11-30】【修改目的與防呆防錯原因】：
-    1. 修改目的：配合手機版左右留白收窄為 `l=44, r=4`，當 `pTop.layout.margin.l < 60`（手機緊湊模式）時，
-       不再強制撐開左邊距為 `84px`，並將「台北氣候變化」短標改置於灰色氣候帶最左端內側（`x=0.006, xanchor='left'`），
-       使主圖 K 線 X 軸水平起訖範圍與「個股指標」、「籌碼」完全垂直對齊。
-    2. 防呆防錯原因：桌機版（`l >= 60`）仍維持外側靠右標籤（`x=-0.008`），且 `baseAnns` 完整保留波段 `〔頭〕`／`〔底〕` 轉折標記。
+    1. 修改目的：依方案 B 將主圖「台北氣候變化」標題移至灰色氣候帶正下方下一行左對齊（`x:0.0, y:-0.238, xanchor:'left'`），
+       讓灰色氣候帶內自可視首日 `i=s` 起 100% 完整顯示每日天氣 Emoji，不再重疊或跳過左側前兩天。
+    2. 防呆防錯原因：啟用氣候指示時 `margin.b` 設為 `66px`（手機與桌機一致）並透過 `pushTopH()` 自動撐開 iframe 高度，
+       確保底部「台北氣候變化」文字完整可見且不壓縮主圖 K 線左邊距（維持 `l=44`）。
     """
     n_pts = len(df)
     end_idx = n_pts - 1 if initial_end_idx is None else initial_end_idx
@@ -94,29 +94,19 @@ def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int
         var lineX=document.getElementById('__CID___line_x'),lineY=document.getElementById('__CID___line_y');
         bindNoLongPress(elTop);
         var baseAnns=Array.isArray(pTop.layout.annotations)?pTop.layout.annotations.slice():[];
-        var isCompactMargin=Boolean(pTop.layout&&pTop.layout.margin&&Number(pTop.layout.margin.l)<60);
         function buildTopAnnotations(r0,r1){
             var anns=baseAnns.slice();
             if(weatherEnabled){
-                if(isCompactMargin){
-                    anns.push({
-                        x:0.006,y:-0.142,xref:'paper',yref:'paper',xanchor:'left',yanchor:'middle',
-                        text:'<b>台北氣候</b>',
-                        font:{size:10.5,color:'#0f172a'},bgcolor:'rgba(255,255,255,0.86)',borderpad:1,showarrow:false
-                    });
-                }else{
-                    anns.push({
-                        x:-0.008,y:-0.142,xref:'paper',yref:'paper',xanchor:'right',yanchor:'middle',
-                        text:'<b>台北氣候變化</b>',
-                        font:{size:12,color:'#0f172a'},bgcolor:'rgba(255,255,255,0.92)',borderpad:1,showarrow:false
-                    });
-                }
+                anns.push({
+                    x:0.0,y:-0.238,xref:'paper',yref:'paper',xanchor:'left',yanchor:'middle',
+                    text:'<b>台北氣候變化（❄️變冷 / ☀️回暖 / 🌧️下雨 / 🌤️雨停）</b>',
+                    font:{size:11,color:'#0f172a'},bgcolor:'rgba(255,255,255,0.92)',borderpad:1,showarrow:false
+                });
                 if(weatherItems.length>0){
                     var s=Math.max(0,Math.ceil(r0)),e=Math.min(totalPoints-1,Math.floor(r1));
                     var span=Math.max(1,e-s+1);
                     var step=span>90?Math.ceil(span/90):1;
                     for(var i=s;i<=e;i+=step){
-                        if(isCompactMargin&&i<=s+1)continue;
                         var it=(i<weatherItems.length)?weatherItems[i]:null;
                         var ic=(it&&it.icon)?String(it.icon):'';
                         if(ic){
@@ -166,19 +156,18 @@ def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int
             pushTopH();
         }
         var b0=calcBounds(currentR0,currentR1);
-        pTop.layout.height=Number(__TOP_H__)||296;
+        var baseTopH=Number(__TOP_H__)||296;
+        pTop.layout.height=weatherEnabled?(baseTopH+10):baseTopH;
+        elTop.style.height=pTop.layout.height+'px';
         pTop.layout.xaxis.range=[currentR0,currentR1];if(pTop.layout.xaxis2)pTop.layout.xaxis2.range=[currentR0,currentR1];
         pTop.layout.yaxis.range=b0.p;if(pTop.layout.yaxis2){pTop.layout.yaxis2.range=b0.v;pTop.layout.yaxis2.tick0=0;}
         if(weatherEnabled){
             pTop.layout.margin=pTop.layout.margin||{};
-            if(!isCompactMargin){
-                pTop.layout.margin.l=Math.max(Number(pTop.layout.margin.l)||60,84);
-            }
-            pTop.layout.margin.b=Math.max(Number(pTop.layout.margin.b)||28,58);
+            pTop.layout.margin.b=Math.max(Number(pTop.layout.margin.b)||28,68);
             pTop.layout.margin.autoexpand=false;
             pTop.layout.shapes=Array.isArray(pTop.layout.shapes)?pTop.layout.shapes.slice():[];
             pTop.layout.shapes.push({
-                type:'rect',xref:'paper',x0:0,x1:1,yref:'paper',y0:-0.205,y1:-0.080,
+                type:'rect',xref:'paper',x0:0,x1:1,yref:'paper',y0:-0.195,y1:-0.088,
                 fillcolor:'rgba(226,232,240,0.92)',line:{color:'rgba(148,163,184,0.95)',width:1}
             });
         }
