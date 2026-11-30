@@ -1,14 +1,14 @@
 """
 frontend.py - 前端 HTML/CSS 渲染模組（主圖、指標、環境指標、籌碼與分點總入口）
 (依邏輯職責拆分為 frnt_broker.py、frnt_env_chip.py 與本主圖/指標渲染總入口，維持 100% 向後相容匯出)
-版本: 202611302310
+版本: 202611302335
 """
 
 import json
 import pandas as pd
 
 MODULE_NAME = "frontend"
-MODULE_VERSION = "202611302310"
+MODULE_VERSION = "202611302335"
 
 from frnt_broker import (
     COMMON_CSS,
@@ -27,7 +27,7 @@ from frnt_env_chip import (
 )
 
 
-def get_legend_html(version_tag: str = "202611302310") -> str:
+def get_legend_html(version_tag: str = "202611302335") -> str:
     """
     【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
     1. 修改目的：依需求縮減頂部圖例區塊，僅保留 `📌 圖例說明： ▲ 周轉≥10% ｜ ▼ 周轉≥20%` 單行顯示，
@@ -46,10 +46,11 @@ def get_legend_html(version_tag: str = "202611302310") -> str:
 def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int = 270, initial_disp_days: int = 20, initial_end_idx: int = None, weather_payload: dict = None) -> str:
     """
     【修訂說明 2026-11-30】【修改目的與防呆防錯原因】：
-    1. 修改目的：依方案 B 將主圖「台北氣候變化」標題置於灰色氣候帶正下方下一行左對齊（`x:0.0, y:-0.238, xanchor:'left'`），
-       讓灰色氣候帶內自可視首日 `i=s` 起 100% 完整顯示每日天氣 Emoji，不再重疊或跳過左側前兩天。
-    2. 防呆防錯原因：啟用氣候指示時 `margin.b` 設為 `68px`（手機與桌機一致）並透過 `pushTopH()` 自動撐開 iframe 高度，
-       確保底部「台北氣候變化」文字完整可見且不壓縮主圖 K 線左邊距（維持 `l=44`）。
+    1. 修改目的：
+       (a) 主圖頂部資訊條 `MA5`（藍色 `#2563eb`）、`MA20`（深黃色 `#ca8a04`）、`MA60`（紫色 `#9b59b6`）同步對應主圖折線顏色。
+       (b) 灰色氣候帶內置上下二列：上一列（`y:-0.128`）顯示變冷/回暖（`temp_icon`），下一列（`y:-0.195`）顯示下雨/雨停（`rain_icon`），
+           同日雙符號上下對齊不擠向鄰日；下方「台北氣候變化」標題列順移至 `y:-0.278`（`margin.b=76`）。
+    2. 防呆防錯原因：若舊快取僅含合併 `icon` 字串，JS 端自動拆出上下列圖示，確保雙列渲染零異常。
     """
     n_pts = len(df)
     end_idx = n_pts - 1 if initial_end_idx is None else initial_end_idx
@@ -80,13 +81,26 @@ def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int
         var lineX=document.getElementById('__CID___line_x'),lineY=document.getElementById('__CID___line_y');
         bindNoLongPress(elTop);
         var baseAnns=Array.isArray(pTop.layout.annotations)?pTop.layout.annotations.slice():[];
+        function resolveWeatherRowIcons(it){
+            if(!it)return{t:'',r:''};
+            var t=(it.temp_icon!==undefined&&it.temp_icon!==null)?String(it.temp_icon):'';
+            var r=(it.rain_icon!==undefined&&it.rain_icon!==null)?String(it.rain_icon):'';
+            if(!t&&!r&&it.icon){
+                var raw=String(it.icon);
+                if(raw.indexOf('❄️')>=0)t='❄️';
+                else if(raw.indexOf('☀️')>=0)t='☀️';
+                if(raw.indexOf('🌧️')>=0||raw.indexOf('🌧')>=0)r='🌧️';
+                else if(raw.indexOf('🌤️')>=0||raw.indexOf('🌤')>=0)r='🌤️';
+            }
+            return{t:t,r:r};
+        }
         function buildTopAnnotations(r0,r1){
             var anns=baseAnns.slice();
             if(weatherEnabled){
                 anns.push({
-                    x:0.0,y:-0.238,xref:'paper',yref:'paper',xanchor:'left',yanchor:'middle',
-                    text:'<b>台北氣候變化（❄️變冷 / ☀️回暖 / 🌧️下雨 / 🌤️雨停）</b>',
-                    font:{size:11,color:'#0f172a'},bgcolor:'rgba(255,255,255,0.92)',borderpad:1,showarrow:false
+                    x:0.0,y:-0.278,xref:'paper',yref:'paper',xanchor:'left',yanchor:'middle',
+                    text:'<b>台北氣候變化（上列：❄️變冷/☀️回暖 ｜ 下列：🌧️下雨/🌤️雨停）</b>',
+                    font:{size:10.5,color:'#0f172a'},bgcolor:'rgba(255,255,255,0.92)',borderpad:1,showarrow:false
                 });
                 if(weatherItems.length>0){
                     var s=Math.max(0,Math.ceil(r0)),e=Math.min(totalPoints-1,Math.floor(r1));
@@ -94,12 +108,20 @@ def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int
                     var step=span>90?Math.ceil(span/90):1;
                     for(var i=s;i<=e;i+=step){
                         var it=(i<weatherItems.length)?weatherItems[i]:null;
-                        var ic=(it&&it.icon)?String(it.icon):'';
-                        if(ic){
+                        var pair=resolveWeatherRowIcons(it);
+                        if(pair.t){
                             anns.push({
-                                x:dates[i],y:-0.142,xref:'x',yref:'paper',xanchor:'center',yanchor:'middle',
-                                text:ic,
-                                font:{size:13,color:'#0f172a'},
+                                x:dates[i],y:-0.128,xref:'x',yref:'paper',xanchor:'center',yanchor:'middle',
+                                text:pair.t,
+                                font:{size:12,color:'#0f172a'},
+                                showarrow:false
+                            });
+                        }
+                        if(pair.r){
+                            anns.push({
+                                x:dates[i],y:-0.195,xref:'x',yref:'paper',xanchor:'center',yanchor:'middle',
+                                text:pair.r,
+                                font:{size:12,color:'#0f172a'},
                                 showarrow:false
                             });
                         }
@@ -138,22 +160,23 @@ def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int
                     wHtml=' ｜ <span class="tag-lbl"><b>氣候(台北):</b></span><span style="color:#64748b;">無資料</span>';
                 }
             }
-            info1.innerHTML='<span class="tag-lbl"><b>'+d+'</b></span>開:<span class="'+(o>prev?'val-up':(o<prev?'val-dn':''))+'">'+fmtNum(o)+'</span> 高:<span class="'+(h>prev?'val-up':(h<prev?'val-dn':''))+'">'+fmtNum(h)+'</span> 低:<span class="'+(l>prev?'val-up':(l<prev?'val-dn':''))+'">'+fmtNum(l)+'</span> 收:<span class="'+cls+'">'+fmtNum(c)+' ('+(diff>0?'+':'')+fmtNum(diff)+', '+(pct>0?'+':'')+fmtNum(pct)+'%)</span> 量:'+fmtNum(vols[idx],0)+'張 <span class="tag-lbl"><b>換手:'+fmtNum(turnovers[idx])+'%</b></span> MA5:'+fmtNum(ma5s[idx])+' MA20:'+fmtNum(ma20s[idx])+' MA60:'+fmtNum(ma60s[idx])+wHtml;
+            var maHtml='<span style="color:#2563eb;font-weight:bold;">MA5:'+fmtNum(ma5s[idx])+'</span> <span style="color:#ca8a04;font-weight:bold;">MA20:'+fmtNum(ma20s[idx])+'</span> <span style="color:#9b59b6;font-weight:bold;">MA60:'+fmtNum(ma60s[idx])+'</span>';
+            info1.innerHTML='<span class="tag-lbl"><b>'+d+'</b></span>開:<span class="'+(o>prev?'val-up':(o<prev?'val-dn':''))+'">'+fmtNum(o)+'</span> 高:<span class="'+(h>prev?'val-up':(h<prev?'val-dn':''))+'">'+fmtNum(h)+'</span> 低:<span class="'+(l>prev?'val-up':(l<prev?'val-dn':''))+'">'+fmtNum(l)+'</span> 收:<span class="'+cls+'">'+fmtNum(c)+' ('+(diff>0?'+':'')+fmtNum(diff)+', '+(pct>0?'+':'')+fmtNum(pct)+'%)</span> 量:'+fmtNum(vols[idx],0)+'張 <span class="tag-lbl"><b>換手:'+fmtNum(turnovers[idx])+'%</b></span> '+maHtml+wHtml;
             pushTopH();
         }
         var b0=calcBounds(currentR0,currentR1);
         var baseTopH=Number(__TOP_H__)||296;
-        pTop.layout.height=weatherEnabled?(baseTopH+10):baseTopH;
+        pTop.layout.height=weatherEnabled?(baseTopH+18):baseTopH;
         elTop.style.height=pTop.layout.height+'px';
         pTop.layout.xaxis.range=[currentR0,currentR1];if(pTop.layout.xaxis2)pTop.layout.xaxis2.range=[currentR0,currentR1];
         pTop.layout.yaxis.range=b0.p;if(pTop.layout.yaxis2){pTop.layout.yaxis2.range=b0.v;pTop.layout.yaxis2.tick0=0;}
         if(weatherEnabled){
             pTop.layout.margin=pTop.layout.margin||{};
-            pTop.layout.margin.b=Math.max(Number(pTop.layout.margin.b)||28,68);
+            pTop.layout.margin.b=Math.max(Number(pTop.layout.margin.b)||28,76);
             pTop.layout.margin.autoexpand=false;
             pTop.layout.shapes=Array.isArray(pTop.layout.shapes)?pTop.layout.shapes.slice():[];
             pTop.layout.shapes.push({
-                type:'rect',xref:'paper',x0:0,x1:1,yref:'paper',y0:-0.195,y1:-0.088,
+                type:'rect',xref:'paper',x0:0,x1:1,yref:'paper',y0:-0.235,y1:-0.088,
                 fillcolor:'rgba(226,232,240,0.92)',line:{color:'rgba(148,163,184,0.95)',width:1}
             });
         }
