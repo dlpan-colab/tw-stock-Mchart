@@ -1,7 +1,7 @@
 """
 chart_builder.py - Plotly 圖表建置模組（主圖、指標頁籤與籌碼總入口）
 (依邏輯職責拆分為 chrt_chip.py 與本主圖/指標建置總入口，維持 100% 向後相容回傳結構)
-版本: 202611302235
+版本: 202611302325
 """
 
 from typing import Tuple, Optional, Dict
@@ -11,7 +11,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 MODULE_NAME = "chart_builder"
-MODULE_VERSION = "202611302235"
+MODULE_VERSION = "202611302325"
 
 from data_fetcher import fetch_stock_daily_k, fetch_stock_name
 from indicators import calculate_all_indicators
@@ -32,10 +32,10 @@ def build_split_figures(
 ) -> Tuple[Optional[go.Figure], Optional[Dict[str, go.Figure]], Optional[pd.DataFrame], str, int, int]:
     """
     【修訂說明 2026-11-30】【修改目的與防呆防錯原因】：
-    1. 修改目的：比照券商 APP 收窄手機版（`is_mobile=True`）共用主圖與個股指標副圖左右留白，
-       由 `l=80, r=15` 調整為 `l=44, r=4`（手機 Y 軸刻度字體 `10px`），大幅增加 K 線繪圖寬度。
-    2. 防呆防錯原因：桌機版維持 `l=80, r=15`，並與 `chrt_chip.py` 及 `frontend.py` 採用完全一致之
-       `margin_l=44, margin_r=4` 基準，確保主圖與所有副圖 X 軸上下垂直對齊、跨圖準線同步精準。
+    1. 修改目的：將主圖三條均線顏色調整為 `MA5` 藍色（`#2563eb`）、`MA20` 黃色（`#eab308`）、`MA60` 紫色（`#9b59b6`），
+       並與 `frontend.py` 頂部資訊條 `MA5`／`MA20`／`MA60` 文字色彩一一對應。
+    2. 防呆防錯原因：維持手機版（`is_mobile=True`）左右邊距 `l=44, r=4` 與桌機版 `l=80, r=15`，
+       確保主圖與所有副圖 X 軸上下垂直對齊、既有指標與波段轉折標記完整保留。
     """
     k_res = fetch_stock_daily_k(
         raw_ticker,
@@ -168,12 +168,12 @@ def build_split_figures(
         col=1,
     )
     fig_top.add_trace(
-        go.Scatter(x=date_str_list, y=df['MA5'], line=dict(color='#f1c40f', width=1.2), hoverinfo='none', name='MA5'),
+        go.Scatter(x=date_str_list, y=df['MA5'], line=dict(color='#2563eb', width=1.2), hoverinfo='none', name='MA5'),
         row=1,
         col=1,
     )
     fig_top.add_trace(
-        go.Scatter(x=date_str_list, y=df['MA20'], line=dict(color='#e67e22', width=1.2), hoverinfo='none', name='MA20'),
+        go.Scatter(x=date_str_list, y=df['MA20'], line=dict(color='#eab308', width=1.2), hoverinfo='none', name='MA20'),
         row=1,
         col=1,
     )
