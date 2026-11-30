@@ -1,7 +1,7 @@
 """
-chrt_chip.py - Plotly 籌碼頁籤副圖建置模組 
+chrt_chip.py - Plotly 籌碼頁籤副圖建置模組
 (自 chart_builder.py 依邏輯職責拆分，維持既有大盤/櫃買6列三大法人及八大官股/資券/融資金額副圖與個股6列法人資券大戶副圖機制，副圖長標題改雙行顯示杜絕裁切、字體與資訊條同為12px且文字顏色與折線圖顏色一致)
-版本: 202611272215
+版本: 202611302240
 """
 
 from typing import Optional, List
@@ -10,7 +10,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 MODULE_NAME = "chrt_chip"
-MODULE_VERSION = "202611272215"
+MODULE_VERSION = "202611302240"
 
 
 def build_chip_figure(
@@ -28,11 +28,10 @@ def build_chip_figure(
     is_mobile: bool,
 ) -> go.Figure:
     """
-    【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
-    1. 修改目的：
-       - 將過長之單行副圖標題（個股第 4 列、指數第 5 列）改為 `<br>` 雙行標題並靠右對齊（`x=0.994, xanchor='right'`），維持 `size=12` 與折線同色標示，徹底解決手機直向視窗右側文字被砍斷之問題。
-       - 針對長期（全期間）與季（近 60 日）維持率數值完全重合時視覺上互相遮蔽之情況，將「長期」維持率改為加粗半透明底線（`width=3.2`），「季」維持率改為高對比點線（`width=2.0, dash='dot'`），重合時呈現雙色交錯線條，5 條折線清晰可辨。
-    2. 防呆防錯原因：維持既有雙次軸結構（`y`～`y9`）與上下界自適應範圍計算，空序列自動回退安全預設值避免縮放異常。
+    【修訂說明 2026-11-30】【修改目的與防呆防錯原因】：
+    1. 修改目的：比照券商 APP 收窄手機版（`is_mobile=True`）籌碼副圖左右留白，由 `l=80, r=15` 調整為
+       `l=44, r=4`（手機 Y 軸刻度字體 `10px`），使大盤／櫃買與個股籌碼副圖與主圖 K 線 X 軸上下完全對齊。
+    2. 防呆防錯原因：桌機版維持 `l=80, r=15`，雙次軸結構（`y`～`y9`）、維持率線型與雙行靠右彩色標題完整保留。
     """
     m_colors = ['#eb4d4b' if val >= 0 else '#2ecc71' for val in df['Margin_Diff'].fillna(0)]
     s_colors = ['#f1c40f' if val >= 0 else '#3498db' for val in df['Short_Diff'].fillna(0)]
@@ -120,15 +119,20 @@ def build_chip_figure(
         mmaint_range = [max(0.0, mm_r_min - mm_r_pad), mm_r_max + mm_r_pad]
 
     chip_height = (760 if is_mobile else 800) if is_tw_index else (760 if is_mobile else 800)
+    margin_l = 44 if is_mobile else 80
+    margin_r = 4 if is_mobile else 15
+    y_tick_sz = 10 if is_mobile else 11
     is_index = str(raw_ticker).startswith("^")
 
     if is_tw_index:
         fig_chip = make_subplots(
-            rows=6, cols=1, shared_xaxes=True, vertical_spacing=0.032,
+            rows=6,
+            cols=1,
+            shared_xaxes=True,
+            vertical_spacing=0.032,
             row_heights=[0.15, 0.15, 0.15, 0.15, 0.21, 0.19],
-            specs=[[{}], [{}], [{}], [{}], [{"secondary_y": True}], [{"secondary_y": True}]]
+            specs=[[{}], [{}], [{}], [{}], [{"secondary_y": True}], [{"secondary_y": True}]],
         )
-
         # 第 1 列：外資每日買賣超（億）
         f_colors = ['#eb4d4b' if x >= 0 else '#2ecc71' for x in df['Foreign_Net'].fillna(0)]
         fig_chip.add_trace(go.Bar(x=date_str_list, y=df['Foreign_Net'], marker_color=f_colors, name='外資(億)', hoverinfo='none'), row=1, col=1)
@@ -151,70 +155,82 @@ def build_chip_figure(
         fig_chip.add_hline(y=0, line_color='rgba(150,150,150,0.7)', line_width=1, row=4, col=1)
 
         # 第 5 列：上市/上櫃資券（千張）增減柱狀＋長期估算融資維持率(橘黃)/長期估算融券維持率(紫粗實線)/季融券維持率(洋紅點線)
-        fig_chip.add_trace(go.Bar(
-            x=date_str_list, y=df['Margin_Diff'], marker_color=m_colors,
-            name=f'{mkt_prefix}融資', width=0.4, offset=-0.4, hoverinfo='none'
-        ), secondary_y=False, row=5, col=1)
-        fig_chip.add_trace(go.Bar(
-            x=date_str_list, y=df['Short_Diff'], marker_color=s_colors,
-            name=f'{mkt_prefix}融券', width=0.4, offset=0.0, hoverinfo='none'
-        ), secondary_y=False, row=5, col=1)
+        fig_chip.add_trace(
+            go.Bar(x=date_str_list, y=df['Margin_Diff'], marker_color=m_colors, name=f'{mkt_prefix}融資', width=0.4, offset=-0.4, hoverinfo='none'),
+            secondary_y=False,
+            row=5,
+            col=1,
+        )
+        fig_chip.add_trace(
+            go.Bar(x=date_str_list, y=df['Short_Diff'], marker_color=s_colors, name=f'{mkt_prefix}融券', width=0.4, offset=0.0, hoverinfo='none'),
+            secondary_y=False,
+            row=5,
+            col=1,
+        )
         fig_chip.add_hline(y=0, line_color='rgba(150,150,150,0.7)', line_width=1, secondary_y=False, row=5, col=1)
-
-        fig_chip.add_trace(go.Scatter(
-            x=date_str_list, y=df['Margin_Maint_Pct'], line=dict(color='#e67e22', width=2.4),
-            connectgaps=True, hoverinfo='none', name='長期估算融資維持率%'
-        ), secondary_y=True, row=5, col=1)
-        fig_chip.add_trace(go.Scatter(
-            x=date_str_list, y=df['Short_Maint_Pct'], line=dict(color='rgba(142,68,173,0.75)', width=3.2),
-            connectgaps=True, hoverinfo='none', name='長期估算融券維持率%'
-        ), secondary_y=True, row=5, col=1)
+        fig_chip.add_trace(
+            go.Scatter(x=date_str_list, y=df['Margin_Maint_Pct'], line=dict(color='#e67e22', width=2.4), connectgaps=True, hoverinfo='none', name='長期估算融資維持率%'),
+            secondary_y=True,
+            row=5,
+            col=1,
+        )
+        fig_chip.add_trace(
+            go.Scatter(x=date_str_list, y=df['Short_Maint_Pct'], line=dict(color='rgba(142,68,173,0.75)', width=3.2), connectgaps=True, hoverinfo='none', name='長期估算融券維持率%'),
+            secondary_y=True,
+            row=5,
+            col=1,
+        )
         if 'Short_Maint_60D_Pct' in df.columns:
-            fig_chip.add_trace(go.Scatter(
-                x=date_str_list, y=df['Short_Maint_60D_Pct'], line=dict(color='#c0392b', width=2.0, dash='dot'),
-                connectgaps=True, hoverinfo='none', name='季融券維持率%'
-            ), secondary_y=True, row=5, col=1)
+            fig_chip.add_trace(
+                go.Scatter(x=date_str_list, y=df['Short_Maint_60D_Pct'], line=dict(color='#c0392b', width=2.0, dash='dot'), connectgaps=True, hoverinfo='none', name='季融券維持率%'),
+                secondary_y=True,
+                row=5,
+                col=1,
+            )
 
         # 第 6 列：上市/上櫃融資金額增減（億）單一柱狀圖＋長期估算融資維持率(橘黃粗實線)/季融資維持率(綠點線)雙折線
-        fig_chip.add_trace(go.Bar(
-            x=date_str_list, y=df['Margin_Money_Diff'], marker_color=mm_colors,
-            name=f'{mkt_prefix}融資金額增減(億)', hoverinfo='none'
-        ), secondary_y=False, row=6, col=1)
+        fig_chip.add_trace(
+            go.Bar(x=date_str_list, y=df['Margin_Money_Diff'], marker_color=mm_colors, name=f'{mkt_prefix}融資金額增減(億)', hoverinfo='none'),
+            secondary_y=False,
+            row=6,
+            col=1,
+        )
         fig_chip.add_hline(y=0, line_color='rgba(150,150,150,0.7)', line_width=1, secondary_y=False, row=6, col=1)
-        fig_chip.add_trace(go.Scatter(
-            x=date_str_list, y=df['Margin_Maint_Pct'], line=dict(color='rgba(230,126,34,0.75)', width=3.2),
-            connectgaps=True, hoverinfo='none', name='長期估算融資維持率%'
-        ), secondary_y=True, row=6, col=1)
+        fig_chip.add_trace(
+            go.Scatter(x=date_str_list, y=df['Margin_Maint_Pct'], line=dict(color='rgba(230,126,34,0.75)', width=3.2), connectgaps=True, hoverinfo='none', name='長期估算融資維持率%'),
+            secondary_y=True,
+            row=6,
+            col=1,
+        )
         if 'Margin_Maint_60D_Pct' in df.columns:
-            fig_chip.add_trace(go.Scatter(
-                x=date_str_list, y=df['Margin_Maint_60D_Pct'], line=dict(color='#16a085', width=2.0, dash='dot'),
-                connectgaps=True, hoverinfo='none', name='季融資維持率%'
-            ), secondary_y=True, row=6, col=1)
+            fig_chip.add_trace(
+                go.Scatter(x=date_str_list, y=df['Margin_Maint_60D_Pct'], line=dict(color='#16a085', width=2.0, dash='dot'), connectgaps=True, hoverinfo='none', name='季融資維持率%'),
+                secondary_y=True,
+                row=6,
+                col=1,
+            )
 
         fig_chip.update_layout(
-            font=dict(size=12), template='plotly_white', hovermode=False, dragmode='pan',
-            showlegend=False, height=chip_height,
-            margin=dict(l=80, r=15, t=8, b=24, autoexpand=False),
-            xaxis_rangeslider_visible=False
+            font=dict(size=12),
+            template='plotly_white',
+            hovermode=False,
+            dragmode='pan',
+            showlegend=False,
+            height=chip_height,
+            margin=dict(l=margin_l, r=margin_r, t=8, b=24, autoexpand=False),
+            xaxis_rangeslider_visible=False,
         )
         for r in range(1, 7):
-            fig_chip.update_xaxes(
-                type='category', range=[start_idx - 0.5, end_idx + 0.5], domain=[0, 1],
-                showspikes=False, tickfont=dict(size=11), row=r, col=1
-            )
-        fig_chip.update_xaxes(
-            type='category', range=[start_idx - 0.5, end_idx + 0.5], domain=[0, 1],
-            showticklabels=True, tickvals=month_ticks_vals, ticktext=month_ticks_text,
-            tickfont=dict(size=11), row=6, col=1
-        )
-        fig_chip.update_yaxes(title_text='', range=fn_range, fixedrange=True, showspikes=False, tickfont=dict(size=11), row=1, col=1)
-        fig_chip.update_yaxes(title_text='', range=tn_range, fixedrange=True, showspikes=False, tickfont=dict(size=11), row=2, col=1)
-        fig_chip.update_yaxes(title_text='', range=dn_range, fixedrange=True, showspikes=False, tickfont=dict(size=11), row=3, col=1)
-        fig_chip.update_yaxes(title_text='', range=g8_range, fixedrange=True, showspikes=False, tickfont=dict(size=11), row=4, col=1)
-        fig_chip.update_yaxes(title_text='', range=ms_range, fixedrange=True, showspikes=False, tickfont=dict(size=11), secondary_y=False, row=5, col=1)
-        fig_chip.update_yaxes(title_text='', range=ratio_range, showgrid=False, showticklabels=False, fixedrange=True, showspikes=False, tickfont=dict(size=11), secondary_y=True, row=5, col=1)
-        fig_chip.update_yaxes(title_text='', range=mm_range, fixedrange=True, showspikes=False, tickfont=dict(size=11), secondary_y=False, row=6, col=1)
-        fig_chip.update_yaxes(title_text='', range=mmaint_range, showgrid=False, showticklabels=False, fixedrange=True, showspikes=False, tickfont=dict(size=11), secondary_y=True, row=6, col=1)
+            fig_chip.update_xaxes(type='category', range=[start_idx - 0.5, end_idx + 0.5], domain=[0, 1], showspikes=False, tickfont=dict(size=11), row=r, col=1)
+        fig_chip.update_xaxes(type='category', range=[start_idx - 0.5, end_idx + 0.5], domain=[0, 1], showticklabels=True, tickvals=month_ticks_vals, ticktext=month_ticks_text, tickfont=dict(size=11), row=6, col=1)
+        fig_chip.update_yaxes(title_text='', range=fn_range, fixedrange=True, showspikes=False, tickfont=dict(size=y_tick_sz), row=1, col=1)
+        fig_chip.update_yaxes(title_text='', range=tn_range, fixedrange=True, showspikes=False, tickfont=dict(size=y_tick_sz), row=2, col=1)
+        fig_chip.update_yaxes(title_text='', range=dn_range, fixedrange=True, showspikes=False, tickfont=dict(size=y_tick_sz), row=3, col=1)
+        fig_chip.update_yaxes(title_text='', range=g8_range, fixedrange=True, showspikes=False, tickfont=dict(size=y_tick_sz), row=4, col=1)
+        fig_chip.update_yaxes(title_text='', range=ms_range, fixedrange=True, showspikes=False, tickfont=dict(size=y_tick_sz), secondary_y=False, row=5, col=1)
+        fig_chip.update_yaxes(title_text='', range=ratio_range, showgrid=False, showticklabels=False, fixedrange=True, showspikes=False, tickfont=dict(size=y_tick_sz), secondary_y=True, row=5, col=1)
+        fig_chip.update_yaxes(title_text='', range=mm_range, fixedrange=True, showspikes=False, tickfont=dict(size=y_tick_sz), secondary_y=False, row=6, col=1)
+        fig_chip.update_yaxes(title_text='', range=mmaint_range, showgrid=False, showticklabels=False, fixedrange=True, showspikes=False, tickfont=dict(size=y_tick_sz), secondary_y=True, row=6, col=1)
 
         row5_colored_title = (
             f'{mkt_prefix}資券(千張)/'
@@ -237,11 +253,13 @@ def build_chip_figure(
         ]
     else:
         fig_chip = make_subplots(
-            rows=6, cols=1, shared_xaxes=True, vertical_spacing=0.03,
+            rows=6,
+            cols=1,
+            shared_xaxes=True,
+            vertical_spacing=0.03,
             row_heights=[0.15, 0.15, 0.15, 0.21, 0.17, 0.17],
-            specs=[[{}], [{}], [{}], [{"secondary_y": True}], [{"secondary_y": True}], [{}]]
+            specs=[[{}], [{}], [{}], [{"secondary_y": True}], [{"secondary_y": True}], [{}]],
         )
-
         if not is_index:
             f_colors = ['#eb4d4b' if x >= 0 else '#2ecc71' for x in df['Foreign_Net'].fillna(0)]
             fig_chip.add_trace(go.Bar(x=date_str_list, y=df['Foreign_Net'], marker_color=f_colors, hoverinfo='none'), row=1, col=1)
@@ -255,60 +273,62 @@ def build_chip_figure(
             fig_chip.add_trace(go.Bar(x=date_str_list, y=df['Dealer_Net'], marker_color=d_colors, hoverinfo='none'), row=3, col=1)
             fig_chip.add_hline(y=0, line_color='rgba(150,150,150,0.7)', line_width=1, row=3, col=1)
 
-            fig_chip.add_trace(go.Bar(
-                x=date_str_list, y=df['Margin_Diff'], marker_color=m_colors,
-                name='融資', width=0.4, offset=-0.4, hoverinfo='none'
-            ), secondary_y=False, row=4, col=1)
-            fig_chip.add_trace(go.Bar(
-                x=date_str_list, y=df['Short_Diff'], marker_color=s_colors,
-                name='融券', width=0.4, offset=0.0, hoverinfo='none'
-            ), secondary_y=False, row=4, col=1)
+            fig_chip.add_trace(
+                go.Bar(x=date_str_list, y=df['Margin_Diff'], marker_color=m_colors, name='融資', width=0.4, offset=-0.4, hoverinfo='none'),
+                secondary_y=False,
+                row=4,
+                col=1,
+            )
+            fig_chip.add_trace(
+                go.Bar(x=date_str_list, y=df['Short_Diff'], marker_color=s_colors, name='融券', width=0.4, offset=0.0, hoverinfo='none'),
+                secondary_y=False,
+                row=4,
+                col=1,
+            )
             fig_chip.add_hline(y=0, line_color='rgba(150,150,150,0.7)', line_width=1, secondary_y=False, row=4, col=1)
-
-            fig_chip.add_trace(go.Scatter(
-                x=date_str_list, y=df['Short_Margin_Ratio'], line=dict(color='#e67e22', width=1.8),
-                connectgaps=True, hoverinfo='none', name='券資比%'
-            ), secondary_y=True, row=4, col=1)
-
+            fig_chip.add_trace(
+                go.Scatter(x=date_str_list, y=df['Short_Margin_Ratio'], line=dict(color='#e67e22', width=1.8), connectgaps=True, hoverinfo='none', name='券資比%'),
+                secondary_y=True,
+                row=4,
+                col=1,
+            )
             if 'Margin_Maint_Pct' in df.columns:
-                fig_chip.add_trace(go.Scatter(
-                    x=date_str_list, y=df['Margin_Maint_Pct'], line=dict(color='rgba(41,128,185,0.75)', width=3.2),
-                    connectgaps=True, hoverinfo='none', name='長期估算融資維持率%',
-                    xaxis='x4', yaxis='y9'
-                ))
+                fig_chip.add_trace(
+                    go.Scatter(x=date_str_list, y=df['Margin_Maint_Pct'], line=dict(color='rgba(41,128,185,0.75)', width=3.2), connectgaps=True, hoverinfo='none', name='長期估算融資維持率%', xaxis='x4', yaxis='y9')
+                )
             if 'Margin_Maint_60D_Pct' in df.columns:
-                fig_chip.add_trace(go.Scatter(
-                    x=date_str_list, y=df['Margin_Maint_60D_Pct'], line=dict(color='#16a085', width=2.0, dash='dot'),
-                    connectgaps=True, hoverinfo='none', name='季融資維持率%',
-                    xaxis='x4', yaxis='y9'
-                ))
+                fig_chip.add_trace(
+                    go.Scatter(x=date_str_list, y=df['Margin_Maint_60D_Pct'], line=dict(color='#16a085', width=2.0, dash='dot'), connectgaps=True, hoverinfo='none', name='季融資維持率%', xaxis='x4', yaxis='y9')
+                )
             if 'Short_Maint_Pct' in df.columns:
-                fig_chip.add_trace(go.Scatter(
-                    x=date_str_list, y=df['Short_Maint_Pct'], line=dict(color='rgba(142,68,173,0.75)', width=3.2),
-                    connectgaps=True, hoverinfo='none', name='長期估算融券維持率%',
-                    xaxis='x4', yaxis='y9'
-                ))
+                fig_chip.add_trace(
+                    go.Scatter(x=date_str_list, y=df['Short_Maint_Pct'], line=dict(color='rgba(142,68,173,0.75)', width=3.2), connectgaps=True, hoverinfo='none', name='長期估算融券維持率%', xaxis='x4', yaxis='y9')
+                )
             if 'Short_Maint_60D_Pct' in df.columns:
-                fig_chip.add_trace(go.Scatter(
-                    x=date_str_list, y=df['Short_Maint_60D_Pct'], line=dict(color='#c0392b', width=2.0, dash='dot'),
-                    connectgaps=True, hoverinfo='none', name='季融券維持率%',
-                    xaxis='x4', yaxis='y9'
-                ))
+                fig_chip.add_trace(
+                    go.Scatter(x=date_str_list, y=df['Short_Maint_60D_Pct'], line=dict(color='#c0392b', width=2.0, dash='dot'), connectgaps=True, hoverinfo='none', name='季融券維持率%', xaxis='x4', yaxis='y9')
+                )
 
-            fig_chip.add_trace(go.Scatter(
-                x=date_str_list, y=df['Major1_Pct'], line=dict(color='#e74c3c', width=1.5),
-                connectgaps=True, hoverinfo='none'
-            ), secondary_y=False, row=5, col=1)
-
-            fig_chip.add_trace(go.Scatter(
-                x=date_str_list, y=df['Major2_Pct'], line=dict(color='#3498db', width=1.5),
-                connectgaps=True, hoverinfo='none'
-            ), row=6, col=1)
+            fig_chip.add_trace(
+                go.Scatter(x=date_str_list, y=df['Major1_Pct'], line=dict(color='#e74c3c', width=1.5), connectgaps=True, hoverinfo='none'),
+                secondary_y=False,
+                row=5,
+                col=1,
+            )
+            fig_chip.add_trace(
+                go.Scatter(x=date_str_list, y=df['Major2_Pct'], line=dict(color='#3498db', width=1.5), connectgaps=True, hoverinfo='none'),
+                row=6,
+                col=1,
+            )
 
         fig_chip.update_layout(
-            font=dict(size=12), template='plotly_white', hovermode=False, dragmode='pan',
-            showlegend=False, height=chip_height,
-            margin=dict(l=80, r=15, t=8, b=24, autoexpand=False),
+            font=dict(size=12),
+            template='plotly_white',
+            hovermode=False,
+            dragmode='pan',
+            showlegend=False,
+            height=chip_height,
+            margin=dict(l=margin_l, r=margin_r, t=8, b=24, autoexpand=False),
             xaxis_rangeslider_visible=False,
             yaxis9=dict(
                 overlaying='y4',
@@ -318,27 +338,20 @@ def build_chip_figure(
                 showticklabels=False,
                 zeroline=False,
                 fixedrange=True,
-                showspikes=False
-            )
+                showspikes=False,
+            ),
         )
         for r in range(1, 7):
-            fig_chip.update_xaxes(
-                type='category', range=[start_idx - 0.5, end_idx + 0.5], domain=[0, 1],
-                showspikes=False, tickfont=dict(size=11), row=r, col=1
-            )
-        fig_chip.update_xaxes(
-            type='category', range=[start_idx - 0.5, end_idx + 0.5], domain=[0, 1],
-            showticklabels=True, tickvals=month_ticks_vals, ticktext=month_ticks_text,
-            tickfont=dict(size=11), row=6, col=1
-        )
-        fig_chip.update_yaxes(title_text='', range=fn_range, fixedrange=True, showspikes=False, tickfont=dict(size=11), row=1, col=1)
-        fig_chip.update_yaxes(title_text='', range=tn_range, fixedrange=True, showspikes=False, tickfont=dict(size=11), row=2, col=1)
-        fig_chip.update_yaxes(title_text='', range=dn_range, fixedrange=True, showspikes=False, tickfont=dict(size=11), row=3, col=1)
-        fig_chip.update_yaxes(title_text='', range=ms_range, fixedrange=True, showspikes=False, tickfont=dict(size=11), secondary_y=False, row=4, col=1)
-        fig_chip.update_yaxes(title_text='', range=ratio_range, showgrid=False, showticklabels=False, fixedrange=True, showspikes=False, tickfont=dict(size=11), secondary_y=True, row=4, col=1)
-        fig_chip.update_yaxes(title_text='', range=m1_range, fixedrange=True, showspikes=False, tickfont=dict(size=11), secondary_y=False, row=5, col=1)
-        fig_chip.update_yaxes(title_text='', range=[0, 100], showgrid=False, showticklabels=False, fixedrange=True, showspikes=False, tickfont=dict(size=11), secondary_y=True, row=5, col=1)
-        fig_chip.update_yaxes(title_text='', range=m2_range, fixedrange=True, showspikes=False, tickfont=dict(size=11), row=6, col=1)
+            fig_chip.update_xaxes(type='category', range=[start_idx - 0.5, end_idx + 0.5], domain=[0, 1], showspikes=False, tickfont=dict(size=11), row=r, col=1)
+        fig_chip.update_xaxes(type='category', range=[start_idx - 0.5, end_idx + 0.5], domain=[0, 1], showticklabels=True, tickvals=month_ticks_vals, ticktext=month_ticks_text, tickfont=dict(size=11), row=6, col=1)
+        fig_chip.update_yaxes(title_text='', range=fn_range, fixedrange=True, showspikes=False, tickfont=dict(size=y_tick_sz), row=1, col=1)
+        fig_chip.update_yaxes(title_text='', range=tn_range, fixedrange=True, showspikes=False, tickfont=dict(size=y_tick_sz), row=2, col=1)
+        fig_chip.update_yaxes(title_text='', range=dn_range, fixedrange=True, showspikes=False, tickfont=dict(size=y_tick_sz), row=3, col=1)
+        fig_chip.update_yaxes(title_text='', range=ms_range, fixedrange=True, showspikes=False, tickfont=dict(size=y_tick_sz), secondary_y=False, row=4, col=1)
+        fig_chip.update_yaxes(title_text='', range=ratio_range, showgrid=False, showticklabels=False, fixedrange=True, showspikes=False, tickfont=dict(size=y_tick_sz), secondary_y=True, row=4, col=1)
+        fig_chip.update_yaxes(title_text='', range=m1_range, fixedrange=True, showspikes=False, tickfont=dict(size=y_tick_sz), secondary_y=False, row=5, col=1)
+        fig_chip.update_yaxes(title_text='', range=[0, 100], showgrid=False, showticklabels=False, fixedrange=True, showspikes=False, tickfont=dict(size=y_tick_sz), secondary_y=True, row=5, col=1)
+        fig_chip.update_yaxes(title_text='', range=m2_range, fixedrange=True, showspikes=False, tickfont=dict(size=y_tick_sz), row=6, col=1)
 
         m1_pane_label = f'≥{major1_thresh}'
         resolved_total_sheets = 0.0
@@ -372,15 +385,20 @@ def build_chip_figure(
 
     for y_ref_str, lbl_c in chip_pane_labels:
         fig_chip.add_annotation(
-            x=0.994, y=0.98, xref='paper', yref=y_ref_str,
-            xanchor='right', yanchor='top',
+            x=0.994,
+            y=0.98,
+            xref='paper',
+            yref=y_ref_str,
+            xanchor='right',
+            yanchor='top',
             align='right',
             text=f'<b>{lbl_c}</b>',
             font=dict(size=12, color='#1e293b'),
             bgcolor='rgba(255,255,255,0.82)',
             borderpad=2,
-            showarrow=False
+            showarrow=False,
         )
 
     return fig_chip
+
 ## EOF chrt_chip.py
