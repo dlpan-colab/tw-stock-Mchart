@@ -1,14 +1,14 @@
 """
 frontend.py - 前端 HTML/CSS 渲染模組（主圖、指標、環境指標、籌碼與分點總入口）
 (依邏輯職責拆分為 frnt_broker.py、frnt_env_chip.py 與本主圖/指標渲染總入口，維持 100% 向後相容匯出)
-版本: 202612010946 
+版本: 202612011020
 """
 
 import json
 import pandas as pd
 
 MODULE_NAME = "frontend"
-MODULE_VERSION = "202612010946"
+MODULE_VERSION = "202612011020"
 
 from frnt_broker import (
     COMMON_CSS,
@@ -27,15 +27,17 @@ from frnt_env_chip import (
 )
 
 # 【修訂說明 2026-12-01】【修改目的與防呆防錯原因】：
-# 1. 修改目的：擴充主圖專用 JS 輔助函式 `blurParentInputs()`，於主圖渲染完成及觸控 `touchstart` 時主動解除父視窗
-#    `st.selectbox` 殘留之 `<input>` 焦點，解決手機版自下拉選單挑選個股置頂後碰觸主圖彈出虛擬鍵盤的問題。
-# 2. 防呆防錯原因：以 `try...catch` 包裹跨 frame DOM 存取，並保留下拉選單搜尋與新增個股輸入框正常使用。
+# 1. 修改目的：採方案 B 保留下拉選單打字搜尋功能，新增 `scheduleBlurParentInputs()` 於手指按住（`touchstart`）與
+#    手指放開（`touchend` / `touchcancel` / `mouseup`）及短延遲（20ms/90ms）時解除父視窗殘留 `<input>` 焦點，
+#    防止行動瀏覽器在手指放開瞬間將焦點交還父視窗而彈出虛擬鍵盤。
+# 2. 防呆防錯原因：以 `try...catch` 包裹跨 frame DOM 存取，並使用 `{passive:true}` 確保不影響 K 線左右平移拖曳。
 TOP_JS_HELPERS = SHARED_JS_HELPERS + """
 function blurParentInputs(){try{if(window.parent&&window.parent.document){var ae=window.parent.document.activeElement;if(ae&&ae!==window.parent.document.body&&typeof ae.blur==='function'){var tag=(ae.tagName||'').toUpperCase();if(tag==='INPUT'||tag==='TEXTAREA'||ae.isContentEditable)ae.blur();}}}catch(e){}}
+function scheduleBlurParentInputs(){blurParentInputs();setTimeout(blurParentInputs,20);setTimeout(blurParentInputs,90);}
 """
 
 
-def get_legend_html(version_tag: str = "202612010946") -> str:
+def get_legend_html(version_tag: str = "202612011020") -> str:
     """
     【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
     1. 修改目的：依需求縮減頂部圖例區塊，僅保留 `📌 圖例說明： ▲ 周轉≥10% ｜ ▼ 周轉≥20%` 單行顯示，
@@ -54,8 +56,8 @@ def get_legend_html(version_tag: str = "202612010946") -> str:
 def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int = 270, initial_disp_days: int = 20, initial_end_idx: int = None, weather_payload: dict = None) -> str:
     """
     【修訂說明 2026-12-01】【修改目的與防呆防錯原因】：
-    1. 修改目的：依方案二於主圖渲染完成及 `touchstart` 事件內呼叫 `blurParentInputs()`，解除父視窗 `st.selectbox`
-       殘留焦點，避免手機版挑選個股置頂後碰觸主圖彈出虛擬鍵盤。
+    1. 修改目的：依方案 B 於主圖渲染完成、`touchstart` 及手指放開（`touchend` / `touchcancel` / `mouseup`）時呼叫
+       `scheduleBlurParentInputs()`，徹底避免手指放開主圖瞬間父視窗 `st.selectbox` 焦點回彈彈出手機鍵盤。
     2. 防呆防錯原因：完整保留藍/黃/紫均線對應色、灰色氣候帶上下二列垂直對齊與既有跨圖同步邏輯。
     """
     n_pts = len(df)
@@ -187,7 +189,7 @@ def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int
             });
         }
         pTop.layout.annotations=buildTopAnnotations(currentR0,currentR1);
-        Plotly.newPlot(elTop,pTop.data,pTop.layout,PLOTLY_LOCKED_CFG).then(function(){renderInfo(initEnd);pushTopH();blurParentInputs();setTimeout(blurParentInputs,120);
+        Plotly.newPlot(elTop,pTop.data,pTop.layout,PLOTLY_LOCKED_CFG).then(function(){renderInfo(initEnd);pushTopH();scheduleBlurParentInputs();
             if(typeof ResizeObserver!=='undefined'&&rootEl){var rzTimer=null;
                 new ResizeObserver(function(){pushTopH();
                     clearTimeout(rzTimer);
@@ -212,7 +214,7 @@ def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int
                     Plotly.relayout(elTop,relUpd).finally(function(){setTimeout(function(){isUpdating=false;},8);});
                 }else if(msg.type==='MCHART_SYNC_FOCUS'&&msg.idx>=0)renderInfo(msg.idx);
             });
-            function onMove(e){if(e&&e.type==='touchstart')blurParentInputs();
+            function onMove(e){if(e&&e.type==='touchstart')scheduleBlurParentInputs();
                 var cx=(e.touches&&e.touches.length>0)?e.touches[0].clientX:e.clientX;if(cx===undefined)return;
                 var rect=elTop.getBoundingClientRect(),relX=cx-rect.left,xa=elTop._fullLayout?elTop._fullLayout.xaxis:null,ya=elTop._fullLayout?elTop._fullLayout.yaxis:null;
                 if(!xa||typeof xa.p2c!=='function')return;
@@ -223,9 +225,12 @@ def get_top_chart_html(fig_top, df: pd.DataFrame, chart_id: str, top_height: int
                     broadcastToSiblings({type:'MCHART_SYNC_FOCUS',idx:idx,showLine:true});
                 }
             }
+            function onRelease(){scheduleBlurParentInputs();}
             function onLeave(){lineX.style.display='none';lineY.style.display='none';broadcastToSiblings({type:'MCHART_SYNC_FOCUS',idx:-1,showLine:false});}
             elTop.addEventListener('mousemove',onMove);elTop.addEventListener('touchmove',onMove,{passive:true});
-            elTop.addEventListener('touchstart',onMove,{passive:true});elTop.addEventListener('mouseleave',onLeave);
+            elTop.addEventListener('touchstart',onMove,{passive:true});elTop.addEventListener('touchend',onRelease,{passive:true});
+            elTop.addEventListener('touchcancel',onRelease,{passive:true});elTop.addEventListener('mouseup',onRelease);
+            elTop.addEventListener('mouseleave',onLeave);
         });
     })();</script>"""
     return (tpl.replace("__CID__", chart_id).replace("__HELPERS__", TOP_JS_HELPERS).replace("__TOP_H__", str(top_height))
