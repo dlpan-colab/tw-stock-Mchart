@@ -1,7 +1,7 @@
 """
 app_broker_cache.py - 個股分點與大盤八大官股快取組裝模組
 (自 app.py 依邏輯職責拆分，開放歷史關注交易日補抓與顯示近 10/20 日個股分點逐日明細，並支援依指定基準日與交易日數逐日增補分點統計與分點日況)
-版本: 202612022135
+版本: 202612022150
 """
 
 import time
@@ -19,7 +19,7 @@ from data_fetcher import (
 )
 
 MODULE_NAME = "app_broker_cache"
-MODULE_VERSION = "202612022135"
+MODULE_VERSION = "202612022150"
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -34,9 +34,9 @@ def get_cached_broker_payload(
 ) -> dict:
     """
     【修訂說明 2026-12-02】【修改目的與防呆防錯原因】：
-    1. 修改目的：修正大盤加權（`^TWII`）與櫃買（`^TWOII`）分支在盤中查詢尚未收市交易日（如 `2026-12-02`）時，
-       不再將前一交易日資料錯存至未收市日期鍵值；改為僅針對 `gov_index_stock_daily` 實際存在資料之交易日組裝並寫庫，
-       並於盤中關注日尚無當日官股資料時，安全對齊至 `<= end_date_str` 之最近有效官股交易日。
+    1. 修改目的：落實選項 1，大盤加權（`^TWII`）與櫃買（`^TWOII`）分支僅針對 `gov_index_stock_daily` 實際存在該日
+       八大官股明細的交易日組裝排行榜與 8 行庫日況；若關注交易日（如尚未收市的 `2026-12-02`）尚無資料，
+       不再自動以其他交易日（如 `2026-11-30`）替補，讓前端正確呈現「尚無該日統計資料」。
     2. 防呆防錯原因：個股分支（分支 B）與既有 `broker_base_date`、`broker_force_days` 逐日增補機制 100% 完整保留。
     """
     code = str(stock_id).strip().upper()
@@ -64,18 +64,18 @@ def get_cached_broker_payload(
     # 分支 A：大盤加權（^TWII）與櫃買（^TWOII）八大官股個股統計與8行庫日況
     # -----------------------------------------------------------------
     if is_gov_idx:
-        by_date_map = {}
-        all_stored_ranks = storage.load_all_broker_range_ranks()
-        for hist_date_str, hist_bundle in all_stored_ranks.items():
-            if not eff_force:
-                by_date_map[hist_date_str] = dict(hist_bundle)
-
         lookback_start_idx = max(0, safe_idx - 25)
         lookback_start_str = str(trade_dates_tuple[lookback_start_idx])[:10]
         df_gov_avail = storage.load_gov_index_stock_daily_range(lookback_start_str, end_date_str)
         avail_gov_dates = set()
         if df_gov_avail is not None and not df_gov_avail.empty and "trade_date" in df_gov_avail.columns:
             avail_gov_dates = {str(d)[:10] for d in df_gov_avail["trade_date"].tolist() if d}
+
+        by_date_map = {}
+        all_stored_ranks = storage.load_all_broker_range_ranks()
+        for hist_date_str, hist_bundle in all_stored_ranks.items():
+            if not eff_force and hist_date_str in avail_gov_dates:
+                by_date_map[hist_date_str] = dict(hist_bundle)
 
         date_to_idx = {str(d)[:10]: i for i, d in enumerate(trade_dates_tuple)}
         sorted_avail_dates = sorted(avail_gov_dates)
@@ -94,21 +94,6 @@ def get_cached_broker_payload(
                 if hist_gov_bundle:
                     by_date_map[d_avail] = hist_gov_bundle
                     storage.save_broker_range_rank(d_avail, hist_gov_bundle, sync_cloud=False)
-
-        valid_le_end = [d for d in sorted_avail_dates if d <= end_date_str and d in by_date_map]
-        if valid_le_end:
-            latest_valid_gov_d = valid_le_end[-1]
-            if end_date_str not in by_date_map:
-                by_date_map[end_date_str] = by_date_map[latest_valid_gov_d]
-        elif end_date_str not in by_date_map:
-            gov_bundle, _ = fetch_tw_index_gov_broker_bundle(
-                pure_code=code,
-                trade_dates_tuple=trade_dates_tuple,
-                target_end_idx=safe_idx,
-                include_60d=True
-            )
-            if gov_bundle:
-                by_date_map[end_date_str] = gov_bundle
 
         return {"by_date": by_date_map}
 
