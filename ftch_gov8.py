@@ -1,7 +1,7 @@
 """
-ftch_gov8.py - 大盤加權(^TWII)與櫃買(^TWOII)三大法人日統計及八大官股個股買賣超統計與8行庫日況模組 
+ftch_gov8.py - 大盤加權(^TWII)與櫃買(^TWOII)三大法人日統計及八大官股個股買賣超統計與8行庫日況模組
 (自 data_fetcher.py 依邏輯職責拆分，維持既有 HiStock broker8 解析、前景雲端推送與原生字典彙總機制)
-版本: 202611270925
+版本: 202612022130
 """
 
 import os
@@ -12,7 +12,6 @@ import requests
 import pandas as pd
 from bs4 import BeautifulSoup
 from datetime import datetime, timedelta
-
 from storage import (
     StockChipStorage,
     is_tw_index_with_gov_brokers,
@@ -22,7 +21,7 @@ from ftch_kline_chip import fetch_stock_daily_k
 from ftch_inst_margin import fetch_market_index_institutional_data
 
 MODULE_NAME = "ftch_gov8"
-MODULE_VERSION = "202611270925"
+MODULE_VERSION = "202612022130"
 
 EIGHT_GOV_BROKERS = [
     ("合作金庫", ("合庫", "合作金庫"), "b_heku"),
@@ -49,7 +48,11 @@ def _normalize_date_str(raw_str: str) -> str:
 
 def _fetch_histock_broker8_single_day(pure_code: str, target_date_str: str) -> tuple:
     """
-    向 HiStock 擷取當日八大官股買超與賣超排名個股之 8 家官股行庫買賣超（萬元）與合計（萬元）。
+    【修訂說明 2026-12-02】【修改目的與防呆防錯原因】：
+    1. 修改目的：向 HiStock 擷取指定交易日八大官股買超與賣超排名個股之 8 家官股行庫買賣超（萬元）與合計（萬元），
+       並嚴格核對網頁標題日期（`actual_iso_date`）與指定查詢日（`d_clean`），避免網頁回傳他日資料時錯存至錯誤日期。
+    2. 防呆防錯原因：當有明確指定 `d_clean` 且網頁回傳之 `actual_iso_date` 與 `d_clean` 不一致時，
+       直接回傳 `("", [])` 拒絕錯存，確保每個交易日鍵值與實際資料完全對應。
     """
     code = str(pure_code or "").strip().upper()
     if not is_tw_index_with_gov_brokers(code):
@@ -100,6 +103,7 @@ def _fetch_histock_broker8_single_day(pure_code: str, target_date_str: str) -> t
     actual_iso_date = d_clean
     now_tw = datetime.utcnow() + timedelta(hours=8)
     ref_year = int(d_clean[:4]) if (d_clean and len(d_clean) >= 4 and d_clean[:4].isdigit()) else now_tw.year
+
     for hd in soup.find_all(["h2", "h3", "h4"]):
         htxt = re.sub(r"\s+", " ", hd.get_text(" ", strip=True))
         if "八大官股" in htxt and ("買超排名" in htxt or "賣超排名" in htxt):
@@ -113,6 +117,9 @@ def _fetch_histock_broker8_single_day(pure_code: str, target_date_str: str) -> t
                 yr_n = ref_year - 1 if (d_clean and int(d_clean[5:7]) == 1 and mo_n == 12) else ref_year
                 actual_iso_date = f"{yr_n:04d}-{mo_n:02d}-{da_n:02d}"
                 break
+
+    if d_clean and actual_iso_date and actual_iso_date != d_clean:
+        return "", []
 
     stock_records_map = {}
     table_seq = 0
@@ -158,7 +165,6 @@ def _fetch_histock_broker8_single_day(pure_code: str, target_date_str: str) -> t
                 tot_wan = sum(b_eight)
             elif side_label == "sell" and tot_wan > 0 and sum(b_eight) < 0:
                 tot_wan = sum(b_eight)
-
             return {
                 "stock_name": stk_name,
                 "source_side": side_label,
@@ -194,7 +200,7 @@ def _fetch_histock_broker8_single_day(pure_code: str, target_date_str: str) -> t
     if not stock_records_map:
         return "", []
 
-    return actual_iso_date or d_clean, list(stock_records_map.values())
+    return d_clean or actual_iso_date, list(stock_records_map.values())
 
 
 def batch_sync_tw_index_gov_brokers(
@@ -203,13 +209,11 @@ def batch_sync_tw_index_gov_brokers(
     progress_callback=None
 ) -> str:
     """
-    【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
+    【修訂說明 2026-12-02】【修改目的與防呆防錯原因】：
     1. 修改目的：擴充為「加權指數／櫃買指數三大法人及八大官股日統計維護」批次增補入口，
-       針對 `^TWII` 與 `^TWOII` 在 `[start_pos, anchor_pos]` 區間內同步檢查並補齊：
-       (a) 三大法人每日買賣超金額（億元）寫入 `institutional_investors`；
-       (b) 八大官股買賣超前30個股明細寫入 `gov_index_stock_daily`；
-       完成後統一呼叫前景函式 `_do_sync_db_push(code)` 推送至雲端。
-    2. 防呆防錯原因：已完整存在於 `institutional_investors` 之交易日自動跳過不重抓，避免重複發送 HTTP 請求。
+       針對 `^TWII` 與 `^TWOII` 在 `[start_pos, anchor_pos]` 區間內同步檢查並補齊三大法人與八大官股前30買賣超個股明細。
+    2. 防呆防錯原因：嚴格驗證 `_fetch_histock_broker8_single_day` 回傳日期必須等於目標交易日 `d_str` 才寫入資料庫，
+       杜絕基準日（如 `2026-12-01`）資料錯寫至其他日期。
     """
     n_days = max(1, int(lookback_days or 1))
     b_norm = _normalize_date_str(base_date_str) or str(base_date_str).strip()[:10]
@@ -224,7 +228,6 @@ def batch_sync_tw_index_gov_brokers(
     for idx_t, (code, c_name) in enumerate(targets, start=1):
         if progress_callback:
             progress_callback(idx_t, tot_targets, code, c_name, "讀取交易日序列...")
-
         storage = StockChipStorage(code)
         df_k = storage.load_daily_k_df()
         if df_k is None or df_k.empty:
@@ -246,7 +249,6 @@ def batch_sync_tw_index_gov_brokers(
         start_pos = max(0, anchor_pos - n_days + 1)
         target_dates = trade_dates[start_pos:anchor_pos + 1]
         target_dt_objs = list(df_k.index[start_pos:anchor_pos + 1])
-
         wrote_any = False
 
         # 1. 檢查並補齊指定區間內缺漏之三大法人日統計（億元）
@@ -291,9 +293,8 @@ def batch_sync_tw_index_gov_brokers(
                     f"擷取 {d_str} 八大官股前30買賣超個股 ({d_idx}/{len(target_dates)})..."
                 )
             act_d, stk_rows = _fetch_histock_broker8_single_day(code, d_str)
-            if stk_rows:
-                save_d = act_d or d_str
-                storage.save_gov_index_stock_daily(save_d, stk_rows, sync_cloud=False)
+            if stk_rows and act_d == d_str:
+                storage.save_gov_index_stock_daily(d_str, stk_rows, sync_cloud=False)
                 wrote_any = True
                 total_added_days += 1
                 total_stock_rows += len(stk_rows)
@@ -320,6 +321,13 @@ def fetch_tw_index_gov_broker_bundle(
     target_end_idx: int,
     include_60d: bool = False
 ) -> tuple:
+    """
+    【修訂說明 2026-12-02】【修改目的與防呆防錯原因】：
+    1. 修改目的：查詢 `<= end_date_str` 區間內資料庫既有八大官股日統計，自動對齊最近一個有效官股交易日 `anchor_gov_date`
+       組裝 1/10/20/60 日排行榜與 8 家官股行庫逐日買賣超序列。
+    2. 防呆防錯原因：盤中查詢尚未收市交易日（如 `2026-12-02` 尚未產出盤後八大官股資料）時，不再於前端查詢流程發起即席抓檔寫庫，
+       避免將前一交易日資料誤寫入盤中日期，並確保選取 `2026-12-01` 或 `2026-12-02` 皆能穩定對齊有效交易日資料。
+    """
     code = str(pure_code or "").strip().upper()
     if not is_tw_index_with_gov_brokers(code) or not trade_dates_tuple:
         return {}, {}
@@ -334,31 +342,9 @@ def fetch_tw_index_gov_broker_bundle(
             df_q = storage.load_gov_index_stock_daily_range(s_dt, e_dt)
             if df_q is not None and not df_q.empty:
                 return df_q.to_dict(orient="records")
-            return []
-        import sqlite3
-        if not os.path.exists(storage.db_path):
-            return []
-        try:
-            with sqlite3.connect(storage.db_path) as conn:
-                cur = conn.execute('''
-                    SELECT trade_date, stock_name, source_side,
-                           b_heku, b_land, b_bot, b_tbb, b_ccb, b_first, b_mega, b_hncb, total_wan
-                    FROM gov_index_stock_daily
-                    WHERE trade_date >= ? AND trade_date <= ?
-                    ORDER BY trade_date ASC, stock_name ASC
-                ''', (s_dt, e_dt))
-                cols_q = [d[0] for d in cur.description]
-                return [dict(zip(cols_q, row)) for row in cur.fetchall()]
-        except Exception:
-            return []
+        return []
 
-    chk_today_rows = _query_gov_rows(end_date_str, end_date_str)
-    if not chk_today_rows:
-        act_d, stk_rows = _fetch_histock_broker8_single_day(code, end_date_str)
-        if stk_rows and hasattr(storage, "save_gov_index_stock_daily"):
-            storage.save_gov_index_stock_daily(act_d or end_date_str, stk_rows, sync_cloud=True)
-
-    earliest_d = str(trade_dates_tuple[max(0, safe_idx - 60 + 1)])[:10]
+    earliest_d = str(trade_dates_tuple[max(0, safe_idx - 65)])[:10]
     all_rows = _query_gov_rows(earliest_d, end_date_str)
     if not all_rows:
         return {}, {}
@@ -366,24 +352,25 @@ def fetch_tw_index_gov_broker_bundle(
     avail_dates = sorted({str(r.get("trade_date", ""))[:10] for r in all_rows if r.get("trade_date")})
     if not avail_dates:
         return {}, {}
+
     valid_gov_dates = [d for d in avail_dates if d <= end_date_str]
     anchor_gov_date = valid_gov_dates[-1] if valid_gov_dates else avail_dates[-1]
+
+    date_to_idx_map = {str(d)[:10]: i for i, d in enumerate(trade_dates_tuple)}
+    anchor_idx = date_to_idx_map.get(anchor_gov_date, safe_idx)
 
     windows = (1, 10, 20, 60)
     day_bundle = {}
 
     for w in windows:
-        s_idx = max(0, safe_idx - w + 1)
+        s_idx = max(0, anchor_idx - w + 1)
         s_date_str = str(trade_dates_tuple[s_idx])[:10]
         sub_rows = [
             r for r in all_rows
             if s_date_str <= str(r.get("trade_date", ""))[:10] <= anchor_gov_date
         ]
         if not sub_rows and w == 1:
-            sub_rows = [
-                r for r in all_rows
-                if str(r.get("trade_date", ""))[:10] == anchor_gov_date
-            ]
+            sub_rows = [r for r in all_rows if str(r.get("trade_date", ""))[:10] == anchor_gov_date]
         if not sub_rows:
             continue
 
@@ -476,7 +463,6 @@ def fetch_tw_index_gov_broker_bundle(
                 if sn and sn not in seen_stk:
                     seen_stk.add(sn)
                     cand_stocks.append(sn)
-
             for sn in cand_stocks:
                 stk_day_map = daily_by_stock.get(sn)
                 if not stk_day_map:
@@ -504,4 +490,5 @@ def fetch_tw_index_gov_broker_bundle(
         day_bundle[f"w{w}"] = w_dict
 
     return day_bundle, {}
+
 ## EOF ftch_gov8.py
