@@ -1,7 +1,7 @@
 """
-app_broker_cache.py - 個股分點與大盤八大官股快取組裝模組 
+app_broker_cache.py - 個股分點與大盤八大官股快取組裝模組
 (自 app.py 依邏輯職責拆分，開放歷史關注交易日補抓與顯示近 10/20 日個股分點逐日明細，並支援依指定基準日與交易日數逐日增補分點統計與分點日況)
-版本: 202611252320
+版本: 202612022135
 """
 
 import time
@@ -19,7 +19,7 @@ from data_fetcher import (
 )
 
 MODULE_NAME = "app_broker_cache"
-MODULE_VERSION = "202611252320"
+MODULE_VERSION = "202612022135"
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -33,16 +33,11 @@ def get_cached_broker_payload(
     broker_base_date: str = ""
 ) -> dict:
     """
-    【修訂說明 2026-11-25】【修改目的與防呆防錯原因】：
-    1. 修改目的：
-       - 新增 `broker_base_date` 參數，當 `force_refresh=True` 且 `broker_force_days > 0` 時，
-         以使用者於「個股資料維護」設定之「資料維護基準日（`broker_base_date`）」為錨點，
-         往前 `broker_force_days` 個交易日區間內，**逐日**重抓分點統計排行（`w1/w10/w20`）
-         與該日前 5 名買賣超分點逐日進出明細（**分點日況逐日增補，不限最近一日**）。
-       - 同時針對同一分點跨日共用明細暫存（`broker_df_cache`），避免重複抓取相同網址，提升逐日增補效率。
-    2. 防呆防錯原因：
-       - 若 `broker_base_date` 落在休市日，自動對齊交易日序列中小於等於該日之最近交易日索引（`anchor_idx`）；
-         若 `broker_base_date` 為空則退回 `safe_idx`（目前關注交易日）。
+    【修訂說明 2026-12-02】【修改目的與防呆防錯原因】：
+    1. 修改目的：修正大盤加權（`^TWII`）與櫃買（`^TWOII`）分支在盤中查詢尚未收市交易日（如 `2026-12-02`）時，
+       不再將前一交易日資料錯存至未收市日期鍵值；改為僅針對 `gov_index_stock_daily` 實際存在資料之交易日組裝並寫庫，
+       並於盤中關注日尚無當日官股資料時，安全對齊至 `<= end_date_str` 之最近有效官股交易日。
+    2. 防呆防錯原因：個股分支（分支 B）與既有 `broker_base_date`、`broker_force_days` 逐日增補機制 100% 完整保留。
     """
     code = str(stock_id).strip().upper()
     is_gov_idx = is_tw_index_with_gov_brokers(code)
@@ -55,7 +50,6 @@ def get_cached_broker_payload(
     end_date_str = trade_dates_tuple[safe_idx]
     latest_trade_date_str = trade_dates_tuple[-1]
     storage = StockChipStorage(code)
-
     eff_force = bool(force_refresh and int(broker_force_days or 0) > 0)
 
     # 解析「資料維護基準日」對應之交易日索引 anchor_idx
@@ -73,7 +67,7 @@ def get_cached_broker_payload(
         by_date_map = {}
         all_stored_ranks = storage.load_all_broker_range_ranks()
         for hist_date_str, hist_bundle in all_stored_ranks.items():
-            if hist_date_str != end_date_str and not eff_force:
+            if not eff_force:
                 by_date_map[hist_date_str] = dict(hist_bundle)
 
         lookback_start_idx = max(0, safe_idx - 25)
@@ -84,9 +78,9 @@ def get_cached_broker_payload(
             avail_gov_dates = {str(d)[:10] for d in df_gov_avail["trade_date"].tolist() if d}
 
         date_to_idx = {str(d)[:10]: i for i, d in enumerate(trade_dates_tuple)}
-        for d_avail in sorted(avail_gov_dates):
-            if d_avail == end_date_str:
-                continue
+        sorted_avail_dates = sorted(avail_gov_dates)
+
+        for d_avail in sorted_avail_dates:
             if not eff_force and d_avail in by_date_map and isinstance(by_date_map[d_avail], dict) and by_date_map[d_avail].get("w1"):
                 continue
             d_idx = date_to_idx.get(d_avail)
@@ -101,15 +95,21 @@ def get_cached_broker_payload(
                     by_date_map[d_avail] = hist_gov_bundle
                     storage.save_broker_range_rank(d_avail, hist_gov_bundle, sync_cloud=False)
 
-        gov_bundle, _ = fetch_tw_index_gov_broker_bundle(
-            pure_code=code,
-            trade_dates_tuple=trade_dates_tuple,
-            target_end_idx=safe_idx,
-            include_60d=True
-        )
-        if gov_bundle:
-            storage.save_broker_range_rank(end_date_str, gov_bundle, sync_cloud=False)
-            by_date_map[end_date_str] = gov_bundle
+        valid_le_end = [d for d in sorted_avail_dates if d <= end_date_str and d in by_date_map]
+        if valid_le_end:
+            latest_valid_gov_d = valid_le_end[-1]
+            if end_date_str not in by_date_map:
+                by_date_map[end_date_str] = by_date_map[latest_valid_gov_d]
+        elif end_date_str not in by_date_map:
+            gov_bundle, _ = fetch_tw_index_gov_broker_bundle(
+                pure_code=code,
+                trade_dates_tuple=trade_dates_tuple,
+                target_end_idx=safe_idx,
+                include_60d=True
+            )
+            if gov_bundle:
+                by_date_map[end_date_str] = gov_bundle
+
         return {"by_date": by_date_map}
 
     # -----------------------------------------------------------------
@@ -193,6 +193,7 @@ def get_cached_broker_payload(
 
         # 跨日共用單一分點全區間明細快取，大幅加速多日逐日增補分點日況
         shared_broker_df_cache = {}
+
         for h_idx in range(start_hist_idx, anchor_idx + 1):
             h_dt_str = trade_dates_tuple[h_idx]
             h_starts = _calc_win_starts(h_idx)
@@ -227,6 +228,7 @@ def get_cached_broker_payload(
                             if df_fresh is not None and not df_fresh.empty:
                                 storage.save_broker_daily_trades(b_name, df_fresh, sync_cloud=False)
                             time.sleep(0.06)
+
                         df_cached_b = shared_broker_df_cache.get(b_name)
                         if df_cached_b is not None and not df_cached_b.empty:
                             df_win = df_cached_b[
@@ -259,6 +261,7 @@ def get_cached_broker_payload(
                     "buy": b_recs,
                     "sell": s_recs,
                 }
+
             if h_has_any:
                 storage.save_broker_range_rank(
                     h_dt_str, h_bundle, sync_cloud=(h_dt_str == latest_trade_date_str)
@@ -342,6 +345,7 @@ def get_cached_broker_payload(
                         if df_fresh is not None and not df_fresh.empty:
                             storage.save_broker_daily_trades(b_name, df_fresh, sync_cloud=False)
                         time.sleep(0.08)
+
                     df_cached_b = broker_df_cache.get(b_name)
                     if df_cached_b is not None and not df_cached_b.empty:
                         df_win = df_cached_b[
@@ -358,8 +362,8 @@ def get_cached_broker_payload(
                                 df_trades=df_win,
                                 sync_cloud=False
                             )
-        all_focus_series = storage.load_all_broker_focus_daily_series()
 
+    all_focus_series = storage.load_all_broker_focus_daily_series()
     day_bundle = dict(cached_rank) if isinstance(cached_rank, dict) else {}
     has_any_rank = False
     for w in fetch_windows:
@@ -380,4 +384,5 @@ def get_cached_broker_payload(
         storage.save_broker_range_rank(end_date_str, day_bundle, sync_cloud=is_end_latest)
     by_date_map[end_date_str] = attach_focus_series_to_bundle(day_bundle, end_date_str)
     return {"by_date": by_date_map}
+
 ## EOF app_broker_cache.py
