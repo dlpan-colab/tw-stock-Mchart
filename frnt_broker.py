@@ -1,14 +1,14 @@
 """
 frnt_broker.py - 分點統計排行榜與分點日況（含八大官股8行庫）前端 HTML/JS 渲染模組
-(自 frontend.py 依邏輯職責拆分，並將八大官股分點日況8子圖標題改為藍色字體、字體大小同統計區間天數)
-版本: 202612041935
+(自 frontend.py 依邏輯職責拆分，並將八大官股分點日況8子圖標題改為藍色字體、字體大小同統計區間天數，以及於分點日況柱狀圖副Y軸疊加長期累積買賣超折線圖)
+版本: 202612041945
 """
 
 import json
 import pandas as pd
 
 MODULE_NAME = "frnt_broker"
-MODULE_VERSION = "202612041935"
+MODULE_VERSION = "202612041945"
 
 # 【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
 # 1. 修改目的：於 `.touch-plot-box` 與圖表內層 SVG 文字（`svg,svg text`）加入 `-webkit-touch-callout:none!important` 與 `user-select:none!important`，
@@ -39,7 +39,7 @@ BROKER_SHARED_CSS = """<style>
 .b-tbl td.val-dn{color:#16a085!important;font-weight:bold!important}
 .b-tbl th:nth-child(1),.b-tbl td:nth-child(1),.b-tbl th:nth-child(2),.b-tbl td:nth-child(2){text-align:left}
 .gov-badge{display:inline-block;background:#fef3c7;color:#92400e;font-size:10px;padding:0 3px;border-radius:3px;margin-left:3px;border:1px solid #f59e0b}
-.b-bar{width:100%;max-width:100%;box-sizing:border-box;overflow:hidden;height:185px;border:1px solid #e2e8f0;border-radius:4px;margin-bottom:6px;background:#fff;pointer-events:none!important;touch-action:pan-y!important;user-select:none!important;-webkit-user-select:none!important}
+.b-bar{width:100%;max-width:100%;box-sizing:border-box;overflow:hidden;height:190px;border:1px solid #e2e8f0;border-radius:4px;margin-bottom:6px;background:#fff;pointer-events:none!important;touch-action:pan-y!important;user-select:none!important;-webkit-user-select:none!important}
 </style>"""
 
 
@@ -188,8 +188,10 @@ def get_broker_daily_tab_html(
 ) -> str:
     """
     【修訂說明 2026-12-04】【修改目的與防呆防錯原因】：
-    1. 修改目的：統一 `!dayObj` 時之無統計資料提示文案，與「分點統計」頁籤保持一致，不以他日替補。
-    2. 防呆防錯原因：完整保留八大官股8行庫藍色標題（#1d4ed8, 12.5px）、柱狀圖紅買綠賣與 staticPlot 鎖死配置。
+    1. 修改目的：於「分點日況」柱狀圖（個股前 5 大買賣超分點與八大官股 8 行庫子圖）副 Y 軸（右側 `yaxis2`）
+       疊加自資料庫第一筆有效紀錄日起算之長期累積買賣超折線圖（藍色實線，對應 `item.cum_nets`），
+       讓長期庫存水位變化趨勢（高檔緩降調節 vs 陡降清庫存）一目了然。
+    2. 防呆防錯原因：若部分舊快取尚未帶入 `cum_nets`，自動以當期 `nets` 累加值作為安全備援，確保折線圖不斷裂。
     """
     n_pts = len(df)
     resolved_end = end_idx if end_idx is not None else (initial_end_idx if initial_end_idx is not None else (n_pts - 1))
@@ -205,7 +207,7 @@ def get_broker_daily_tab_html(
     <div class="frame-root" id="__CID___broker_daily_root">
       <div id="__CID___d_hdr" class="pane-info-bar" style="margin-bottom:6px;"></div>
       <div class="b-card">
-        <div class="b-title" id="__CID___d_card_title">區間買賣超統計各前 5 名分點 — 各日買賣超柱狀圖（分點買賣超交易日況僅限最近20日）</div>
+        <div class="b-title" id="__CID___d_card_title">區間買賣超統計各前 5 名分點 — 每日買賣超柱狀圖 ＋ 長期累積買賣超折線（分點買賣超交易日況僅限最近20日）</div>
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
           <label for="__CID___b_sel" style="font-size:12.5px;font-weight:bold;color:#334155;">統計區間天數：</label>
           <select id="__CID___b_sel" style="padding:4px 8px;font-size:13px;border-radius:4px;border:1px solid #94a3b8;font-weight:bold;">
@@ -230,7 +232,7 @@ def get_broker_daily_tab_html(
       var warnEl=document.getElementById('__CID___b_warn'),barsEl=document.getElementById('__CID___b_bars');
       var MSG_60D_ON_DEMAND='尚無近 60 日逐日進出明細（單一分點日況僅提供最近 20 個交易日明細）';
       var lastRenderedW=0,hasRenderedOnce=false,resizeTimer=null,lastSelectedGovStock='';
-      if(isGovIdx){if(cardTitleEl)cardTitleEl.textContent=titlePrefix+'買賣超前50大個股 — 選定個股 8 家官股行庫每日買賣超柱狀圖（單位：'+unitLbl+'）';
+      if(isGovIdx){if(cardTitleEl)cardTitleEl.textContent=titlePrefix+'買賣超前50大個股 — 選定個股 8 家官股行庫每日買賣超柱狀圖 ＋ 累積折線（單位：'+unitLbl+'）';
         if(govBoxEl)govBoxEl.style.display='inline-flex';
       }
       function getVisibleW(){if(!rootEl)return 0;
@@ -244,6 +246,25 @@ def get_broker_daily_tab_html(
         for(var i=0;i<arr.length;i++){if(arr[i]&&Array.isArray(arr[i].dates)&&arr[i].dates.length>0)return true;
         }
         return false;
+      }
+      function buildAlignedSeries(item,axisDates){var netMap={},cumMap={};
+        var rawD=item.dates||[],rawN=item.nets||[],rawC=Array.isArray(item.cum_nets)?item.cum_nets:[];
+        var hasCum=(rawC.length===rawD.length&&rawC.length>0);
+        var fallbackAcc=0;
+        for(var k=0;k<rawD.length;k++){var dt=rawD[k],nv=Number(rawN[k])||0;
+          netMap[dt]=nv;
+          if(hasCum){cumMap[dt]=Number(rawC[k])||0;}
+          else{fallbackAcc+=nv;cumMap[dt]=fallbackAcc;}
+        }
+        var yVals=[],cumVals=[],lastCum=0,seenAny=false;
+        for(var i=0;i<axisDates.length;i++){var d=axisDates[i];
+          var yv=Object.prototype.hasOwnProperty.call(netMap,d)?netMap[d]:0;
+          yVals.push(yv);
+          if(Object.prototype.hasOwnProperty.call(cumMap,d)){lastCum=cumMap[d];seenAny=true;}
+          else if(!seenAny&&hasCum){lastCum=Number(rawC[0])||0;}
+          cumVals.push(lastCum);
+        }
+        return{yVals:yVals,cumVals:cumVals,latestCum:lastCum};
       }
       function rebuildGovStockOptions(wObj){if(!govSelEl)return '';
         var buyRows=(wObj&&Array.isArray(wObj.buy))?wObj.buy.slice(0,50):[];
@@ -289,21 +310,22 @@ def get_broker_daily_tab_html(
         for(var idx=0;idx<bankList.length;idx++){(function(divId,item,bIdx){var el=document.getElementById(divId);if(!el||typeof Plotly==='undefined')return;
             var boxW=Math.floor(el.getBoundingClientRect().width||el.clientWidth||0);
             if(boxW<=0){boxW=curW>720?Math.floor((curW-24)/2):Math.max(260,curW-18);}
-            var netMap={};
-            var rawD=item.dates||[],rawN=item.nets||[];
-            for(var k=0;k<rawD.length;k++){netMap[rawD[k]]=Number(rawN[k])||0;}
-            var yVals=axisDates.map(function(dt){return Object.prototype.hasOwnProperty.call(netMap,dt)?netMap[dt]:0;});
+            var aligned=buildAlignedSeries(item,axisDates);
+            var yVals=aligned.yVals,cumVals=aligned.cumVals;
             var cols=yVals.map(function(v){return v>=0?'#eb4d4b':'#2ecc71';});
             var totVal=Number(item.total_net)||0;
             var totStr=fmtSignedNet(totVal);
-            var tr={x:axisDates,y:yVals,type:'bar',marker:{color:cols},hoverinfo:'skip'};
-            var lay={width:boxW,height:182,autosize:false,
-              title:{text:'<b>'+(bIdx+1)+'. '+item.bank+' — '+selStk+' (區間:'+totStr+unitLbl+')</b>',font:{size:12.5,color:'#1d4ed8'},x:0.02,xanchor:'left'},
-              margin:{l:50,r:10,t:28,b:22},template:'plotly_white',showlegend:false,hovermode:false,dragmode:false,
+            var cumStr=fmtSignedNet(aligned.latestCum);
+            var trBar={x:axisDates,y:yVals,type:'bar',marker:{color:cols},hoverinfo:'skip',yaxis:'y'};
+            var trLine={x:axisDates,y:cumVals,type:'scatter',mode:'lines+markers',line:{color:'#1d4ed8',width:1.8},marker:{size:3.5,color:'#1d4ed8'},hoverinfo:'skip',yaxis:'y2'};
+            var lay={width:boxW,height:186,autosize:false,
+              title:{text:'<b>'+(bIdx+1)+'. '+item.bank+' — '+selStk+' (區間:'+totStr+'｜累積:'+cumStr+unitLbl+')</b>',font:{size:12.0,color:'#1d4ed8'},x:0.02,xanchor:'left'},
+              margin:{l:48,r:48,t:28,b:22},template:'plotly_white',showlegend:false,hovermode:false,dragmode:false,
               xaxis:{type:'category',categoryorder:'array',categoryarray:axisDates,range:[-0.5,axisDates.length-0.5],fixedrange:true,showgrid:false,tickmode:'array',tickvals:tVals,ticktext:tTexts,tickfont:{size:10}},
-              yaxis:{fixedrange:true,zeroline:true,zerolinecolor:'#94a3b8',zerolinewidth:1,tickfont:{size:10},title:{text:unitLbl,font:{size:10}}}
+              yaxis:{fixedrange:true,zeroline:true,zerolinecolor:'#94a3b8',zerolinewidth:1,tickfont:{size:9.5},title:{text:'單日',font:{size:9.5}}},
+              yaxis2:{overlaying:'y',side:'right',fixedrange:true,showgrid:false,zeroline:false,tickfont:{size:9.5,color:'#1d4ed8'},title:{text:'累積',font:{size:9.5,color:'#1d4ed8'}}}
             };
-            Plotly.newPlot(el,[tr],lay,cfg);
+            Plotly.newPlot(el,[trBar,trLine],lay,cfg);
           })('__CID___gb_'+idx,bankList[idx],idx);
         }
         setTimeout(pushH,80);
@@ -311,8 +333,8 @@ def get_broker_daily_tab_html(
       function renderBars(forceDraw,keepGovSelection){if(!barsEl)return;
         var win=selEl?selEl.value:'20',dStr=dates[curIdx]||'',dayObj=(payload.by_date&&payload.by_date[dStr])?payload.by_date[dStr]:null;
         if(hdrEl){if(isIndex){hdrEl.innerHTML='<b>📈 券商分點逐日進出日況（'+dStr+'）</b> ｜ <span style="color:#64748b;">海外市場指數無單一券商分點明細</span>';}
-          else if(isGovIdx){hdrEl.innerHTML='<b>📈 '+titlePrefix+'逐日進出日況</b> ｜ 關注交易日：<b>'+dStr+'</b> <span style="color:#64748b;font-size:11.5px;">（下拉選取前50大買超／賣超個股，一次檢視 8 家官股行庫每日買賣超，單位：'+unitLbl+'）</span>';}
-          else{hdrEl.innerHTML='<b>📈 券商分點逐日進出日況</b> ｜ 關注交易日：<b>'+dStr+'</b> <span style="color:#64748b;font-size:11.5px;">（買超前 5 名與賣超前 5 名逐日進出柱狀圖）</span>';}
+          else if(isGovIdx){hdrEl.innerHTML='<b>📈 '+titlePrefix+'逐日進出日況</b> ｜ 關注交易日：<b>'+dStr+'</b> <span style="color:#64748b;font-size:11.5px;">（柱狀：單日買賣超；<span style="color:#1d4ed8;font-weight:bold;">藍線</span>：自資料庫首筆起算累積庫存水位，單位：'+unitLbl+'）</span>';}
+          else{hdrEl.innerHTML='<b>📈 券商分點逐日進出日況</b> ｜ 關注交易日：<b>'+dStr+'</b> <span style="color:#64748b;font-size:11.5px;">（柱狀：單日買賣超；<span style="color:#1d4ed8;font-weight:bold;">藍線</span>：自資料庫首筆起算累積買賣超庫存）</span>';}
         }
         var curW=getVisibleW();
         if(curW<=0&&!forceDraw){return;}
@@ -349,21 +371,22 @@ def get_broker_daily_tab_html(
         function drawOne(divId,item,rankIdx,isBuySide){var el=document.getElementById(divId);if(!el||typeof Plotly==='undefined')return;
           var boxW=Math.floor(el.getBoundingClientRect().width||el.clientWidth||0);
           if(boxW<=0){boxW=curW>720?Math.floor((curW-24)/2):Math.max(260,curW-18);}
-          var netMap={};
-          var rawD=item.dates||[],rawN=item.nets||[];
-          for(var k=0;k<rawD.length;k++){netMap[rawD[k]]=Number(rawN[k])||0;}
-          var yVals=axisDates.map(function(dt){return Object.prototype.hasOwnProperty.call(netMap,dt)?netMap[dt]:0;});
+          var aligned=buildAlignedSeries(item,axisDates);
+          var yVals=aligned.yVals,cumVals=aligned.cumVals;
           var cols=yVals.map(function(v){return v>=0?'#eb4d4b':'#2ecc71';});
           var totStr=fmtNet(item.total_net,isBuySide);
+          var cumStr=fmtSignedNet(aligned.latestCum);
           var titlePrefixSide=isBuySide?'買超':'賣超';
-          var tr={x:axisDates,y:yVals,type:'bar',marker:{color:cols},hoverinfo:'skip'};
-          var lay={width:boxW,height:182,autosize:false,
-            title:{text:'<b>'+titlePrefixSide+'#'+(rankIdx+1)+' '+item.name+' (區間:'+totStr+unitLbl+')</b>',font:{size:11.5,color:isBuySide?'#eb4d4b':'#16a085'},x:0.02,xanchor:'left'},
-            margin:{l:46,r:10,t:28,b:22},template:'plotly_white',showlegend:false,hovermode:false,dragmode:false,
+          var trBar={x:axisDates,y:yVals,type:'bar',marker:{color:cols},hoverinfo:'skip',yaxis:'y'};
+          var trLine={x:axisDates,y:cumVals,type:'scatter',mode:'lines+markers',line:{color:'#1d4ed8',width:1.8},marker:{size:3.5,color:'#1d4ed8'},hoverinfo:'skip',yaxis:'y2'};
+          var lay={width:boxW,height:186,autosize:false,
+            title:{text:'<b>'+titlePrefixSide+'#'+(rankIdx+1)+' '+item.name+' (區間:'+totStr+'｜累積:'+cumStr+unitLbl+')</b>',font:{size:11.0,color:isBuySide?'#eb4d4b':'#16a085'},x:0.02,xanchor:'left'},
+            margin:{l:46,r:46,t:28,b:22},template:'plotly_white',showlegend:false,hovermode:false,dragmode:false,
             xaxis:{type:'category',categoryorder:'array',categoryarray:axisDates,range:[-0.5,axisDates.length-0.5],fixedrange:true,showgrid:false,tickmode:'array',tickvals:tVals,ticktext:tTexts,tickfont:{size:10}},
-            yaxis:{fixedrange:true,zeroline:true,zerolinecolor:'#94a3b8',zerolinewidth:1,tickfont:{size:10},title:{text:unitLbl,font:{size:10}}}
+            yaxis:{fixedrange:true,zeroline:true,zerolinecolor:'#94a3b8',zerolinewidth:1,tickfont:{size:9.5},title:{text:'單日',font:{size:9.5}}},
+            yaxis2:{overlaying:'y',side:'right',fixedrange:true,showgrid:false,zeroline:false,tickfont:{size:9.5,color:'#1d4ed8'},title:{text:'累積',font:{size:9.5,color:'#1d4ed8'}}}
           };
-          Plotly.newPlot(el,[tr],lay,cfg);
+          Plotly.newPlot(el,[trBar,trLine],lay,cfg);
         }
         for(var i=0;i<bList.length;i++)drawOne('__CID___bb_'+i,bList[i],i,true);
         for(var j=0;j<sList.length;j++)drawOne('__CID___sb_'+j,sList[j],j,false);
