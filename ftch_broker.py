@@ -1,8 +1,9 @@
 """
-ftch_broker.py - 富邦券商分點進出排行、逐日明細與全市場分點批次增補模組 
-(自 data_fetcher.py 依邏輯職責拆分，維持既有 16:00 更新時機點對齊、最後更新日規則校準與批次增補機制)
-版本: 202611281745
+ftch_broker.py - 富邦券商分點進出排行、逐日明細與全市場分點批次增補模組
+(自 data_fetcher.py 依邏輯職責拆分，維持既有 16:00 更新時機點對齊、最後更新日規則校準與批次增補機制，並落實統計表與日況分離略過及本地 SQLite 舊帳本優先查詢去重)
+版本: 202612042041
 """
+
 import re
 import gc
 import time
@@ -11,6 +12,7 @@ import pandas as pd
 from bs4 import BeautifulSoup
 from datetime import datetime, timedelta
 from urllib.parse import urljoin, urlparse, parse_qs, urlencode, urlunparse
+
 from storage import (
     StockChipStorage,
     load_stock_history,
@@ -23,7 +25,7 @@ from strg_cloud_names import is_cloud_db_pull_failed
 from ftch_kline_chip import fetch_stock_daily_k
 
 MODULE_NAME = "ftch_broker"
-MODULE_VERSION = "202611281745"
+MODULE_VERSION = "202612042041"
 
 MDJ_BASE_DOMAIN = "https://fubon-ebrokerdj.fbs.com.tw"
 MDJ_HEADERS = {
@@ -34,9 +36,8 @@ MDJ_HEADERS = {
 }
 
 GOV_BROKER_PREFIXES = (
-    "合庫", "合作金庫", "土銀", "土地銀行", "台銀", "臺銀",
-    "台灣銀行", "臺灣銀行", "台企", "臺企", "台灣企銀", "臺灣企銀",
-    "彰銀", "彰化銀行", "第一金", "兆豐", "華南永昌"
+    "合庫", "合作金庫", "土銀", "土地銀行", "台銀", "臺銀", "台灣銀行", "臺灣銀行",
+    "台企", "臺企", "台灣企銀", "臺灣企銀", "彰銀", "彰化銀行", "第一金", "兆豐", "華南永昌"
 )
 
 
@@ -141,14 +142,17 @@ def _parse_fubon_side_block(cells, a_tags, page_url: str, stock_code: str, start
         return None
     if re.fullmatch(r'[\d,.\-+%]+', b_name):
         return None
+
     buy_v = abs(_parse_int_sheets(cells[1]))
     sell_v = abs(_parse_int_sheets(cells[2]))
     raw_net = _parse_int_sheets(cells[3])
     abs_net = abs(raw_net) if raw_net != 0 else abs(buy_v - sell_v)
     if abs_net == 0 and buy_v == 0 and sell_v == 0:
         return None
+
     net_v = abs_net if is_buy_side else -abs_net
     ratio_v = cells[4].strip() if len(cells) >= 5 else "-"
+
     detail_url = ""
     for a in a_tags:
         if a.get_text(strip=True) == b_name or b_name in a.get_text(strip=True):
@@ -157,6 +161,7 @@ def _parse_fubon_side_block(cells, a_tags, page_url: str, stock_code: str, start
                 break
     if not detail_url and a_tags:
         detail_url = _resolve_mdj_broker_detail_url(a_tags[0].get("href", ""), page_url, stock_code, start_date, end_date)
+
     return {
         "分點名稱": b_name,
         "體系": _classify_broker_system(b_name),
@@ -174,12 +179,14 @@ def _extract_fubon_last_update_info(soup: BeautifulSoup, ref_end_date: str) -> t
         return "", False
     full_txt = re.sub(r'\s+', ' ', soup.get_text(" ", strip=True))
     has_no_data_msg = bool(re.search(r'查無.{0,24}券商分點.{0,8}進出明細', full_txt))
+
     ref_year = datetime.now().year
     ref_month = datetime.now().month
     if ref_end_date and len(ref_end_date) >= 7 and ref_end_date[:4].isdigit():
         ref_year = int(ref_end_date[:4])
         if ref_end_date[5:7].isdigit():
             ref_month = int(ref_end_date[5:7])
+
     last_update_iso = ""
     m_ymd = re.search(r'最後更新日[：:\s]*(\d{3,4})[/-](\d{1,2})[/-](\d{1,2})', full_txt)
     if m_ymd:
@@ -191,6 +198,7 @@ def _extract_fubon_last_update_info(soup: BeautifulSoup, ref_end_date: str) -> t
             da_n = int(m_md.group(2))
             yr_n = ref_year - 1 if (ref_month == 1 and mo_n == 12) else ref_year
             last_update_iso = f"{yr_n:04d}-{mo_n:02d}-{da_n:02d}"
+
     return last_update_iso, has_no_data_msg
 
 
@@ -199,12 +207,15 @@ def fetch_stock_broker_range_ranking(pure_code: str, start_date: str, end_date: 
     code = str(pure_code or "").strip().upper()
     if not code or code.startswith("^") or not is_tw_stock_or_etf(code):
         return pd.DataFrame(), pd.DataFrame()
+
     s_norm = _normalize_mdj_date(start_date) or str(start_date).strip()
     e_norm = _normalize_mdj_date(end_date) or str(end_date).strip()
+
     candidate_urls = [
         f"{MDJ_BASE_DOMAIN}/z/zc/zco/zco.djhtm?a={code}&e={s_norm}&f={e_norm}",
         f"{MDJ_BASE_DOMAIN}/z/zc/zco/zco.djhtm?a={code}&c={s_norm}&d={e_norm}",
     ]
+
     buy_rows, sell_rows = [], []
     for url in candidate_urls:
         html = _fetch_mdj_html(url, timeout=8)
@@ -231,6 +242,7 @@ def fetch_stock_broker_range_ranking(pure_code: str, start_date: str, end_date: 
                 tds = tr.find_all(["td", "th"])
                 cells = [re.sub(r'\s+', ' ', td.get_text(strip=True)) for td in tds]
                 row_str = "".join(cells)
+
                 if len(cells) >= 10:
                     left_tds = tds[:5]
                     right_tds = tds[5:10]
@@ -250,6 +262,7 @@ def fetch_stock_broker_range_ranking(pure_code: str, start_date: str, end_date: 
                 if "賣超券商" in row_str or ("賣超" in row_str and "買超" not in row_str and len(cells) <= 6):
                     table_mode = "SELL"
                     continue
+
                 if len(cells) >= 5 and table_mode in ("BUY", "SELL"):
                     row_links = tr.find_all("a", href=True)
                     rec = _parse_fubon_side_block(
@@ -260,6 +273,7 @@ def fetch_stock_broker_range_ranking(pure_code: str, start_date: str, end_date: 
                             parsed_buy.append(rec)
                         else:
                             parsed_sell.append(rec)
+
         if parsed_buy or parsed_sell:
             buy_rows = parsed_buy
             sell_rows = parsed_sell
@@ -285,17 +299,21 @@ def fetch_single_broker_daily_series(detail_url: str, start_date: str, end_date:
     empty_df = pd.DataFrame(columns=["日期", "買進(張)", "賣出(張)", "買賣超(張)"])
     if not detail_url:
         return empty_df
+
     s_norm = _normalize_mdj_date(start_date) or str(start_date).strip()
     e_norm = _normalize_mdj_date(end_date) or str(end_date).strip()
+
     parsed = urlparse(detail_url)
     qs = parse_qs(parsed.query)
     qs["c"] = ["E"]
     qs["d"] = [s_norm]
     qs["e"] = [e_norm]
     target_url = urlunparse((parsed.scheme, parsed.netloc, parsed.path, parsed.params, urlencode(qs, doseq=True), parsed.fragment))
+
     html = _fetch_mdj_html(target_url, timeout=8)
     if not html:
         return empty_df
+
     soup = BeautifulSoup(html, "html.parser")
     daily_records = []
     for tr in soup.find_all("tr"):
@@ -320,6 +338,7 @@ def fetch_single_broker_daily_series(detail_url: str, start_date: str, end_date:
             "賣出(張)": sell_v,
             "買賣超(張)": net_v
         })
+
     if not daily_records:
         return empty_df
     df_res = pd.DataFrame(daily_records).drop_duplicates(subset=["日期"]).sort_values("日期").reset_index(drop=True)
@@ -361,6 +380,60 @@ def _is_focus_series_complete(series_list: list, expected_start_str: str, target
     return valid_cnt >= 1
 
 
+def _get_or_fetch_broker_df(
+    storage: StockChipStorage,
+    broker_df_cache: dict,
+    broker_name: str,
+    detail_url: str,
+    req_start: str,
+    req_end: str,
+    global_fetch_start: str,
+    global_fetch_end: str,
+    sleep_sec: float = 0.05
+) -> pd.DataFrame:
+    """
+    【修訂說明 2026-12-04】【修改目的與防呆防錯原因】：
+    1. 修改目的：補抓單一分點逐日明細前，先查當次記憶體快取，再查本地 SQLite `broker_daily_trades` 舊帳本；
+       只要本地資料庫已涵蓋 `[req_start, req_end]` 區間的紀錄，直接回傳本地切片（零上網請求），
+       唯有本地資料庫真的缺漏時才連線富邦 `zco0.djhtm` 下載並存入 SQLite 供後續日期共用。
+    2. 防呆防錯原因：若單一分點本身沒有明細網址或網站回傳空表，則暫存空表於當次記憶體，避免同一輪內重試浪費時間。
+    """
+    b_name = str(broker_name or "").strip()
+    if not b_name:
+        return pd.DataFrame(columns=["日期", "買進(張)", "賣出(張)", "買賣超(張)"])
+
+    df_mem = broker_df_cache.get(b_name)
+    if df_mem is not None and not df_mem.empty:
+        min_m = str(df_mem["日期"].min())[:10]
+        max_m = str(df_mem["日期"].max())[:10]
+        if min_m <= req_start and max_m >= req_end:
+            return df_mem
+
+    df_db = storage.load_broker_daily_series(b_name, req_start, req_end)
+    if df_db is not None and not df_db.empty:
+        # 只要本地 SQLite 已有該分點於此區間的交易明細，直接載入該分點完整本地歷史快取並直接回傳，零上網請求
+        df_db_full = storage.load_broker_daily_series(b_name, global_fetch_start, global_fetch_end)
+        if df_db_full is not None and not df_db_full.empty:
+            broker_df_cache[b_name] = df_db_full
+            return df_db_full
+        broker_df_cache[b_name] = df_db
+        return df_db
+
+    if not detail_url:
+        return pd.DataFrame(columns=["日期", "買進(張)", "賣出(張)", "買賣超(張)"])
+
+    df_fresh = fetch_single_broker_daily_series(detail_url, global_fetch_start, global_fetch_end)
+    if df_fresh is not None and not df_fresh.empty:
+        storage.save_broker_daily_trades(b_name, df_fresh, sync_cloud=False)
+        df_merged = storage.load_broker_daily_series(b_name, global_fetch_start, global_fetch_end)
+        broker_df_cache[b_name] = df_merged if (df_merged is not None and not df_merged.empty) else df_fresh
+    else:
+        broker_df_cache[b_name] = pd.DataFrame(columns=["日期", "買進(張)", "賣出(張)", "買賣超(張)"])
+    if sleep_sec > 0:
+        time.sleep(sleep_sec)
+    return broker_df_cache[b_name]
+
+
 def ensure_focus_date_broker_daily_series(
     pure_code: str,
     focus_date_str: str,
@@ -368,10 +441,9 @@ def ensure_focus_date_broker_daily_series(
     include_60d: bool = False,
 ) -> bool:
     """
-    【修訂說明 2026-11-28】【修改目的與防呆防錯原因】：
-    1. 修改目的：解決歷史交易日（如 2026-06-04）已有「分點統計（10/20日排行）」卻尚未抓入「分點日況逐日明細」時，
-       切換至「📈 分點日況」無資料的問題。當偵測到指定關注日缺少近 10／20 日（或 60 日）前 5 名買賣超分點逐日明細時，
-       即時依對應區間（`[s_start, focus_date_str]`）向富邦 `zco0.djhtm` 補抓並存入本地 SQLite 與同步雲端。
+    【修訂說明 2026-12-04】【修改目的與防呆防錯原因】：
+    1. 修改目的：補抓指定關注日缺少的分點日況時，優先沿用資料庫已存在的 `broker_range_rank` 統計排行
+       （不重抓 `zco.djhtm`），且抓單一分點明細前透過 `_get_or_fetch_broker_df` 先查本地 SQLite `broker_daily_trades`。
     2. 防呆防錯原因：使用 `_is_focus_series_complete` 檢核，避免空陣列佔位誤判；一旦寫入資料庫，後續重複點擊秒開。
     """
     code = str(pure_code or "").strip().upper()
@@ -406,7 +478,7 @@ def ensure_focus_date_broker_daily_series(
         w: trade_dates_list[max(0, t_idx - w + 1)]
         for w in missing_windows
     }
-    earliest_w_start = min(win_starts.values())
+    earliest_w_start = trade_dates_list[max(0, t_idx - max(max(missing_windows), 120) + 1)]
 
     rank_dfs = {}
     for w in missing_windows:
@@ -429,15 +501,19 @@ def ensure_focus_date_broker_daily_series(
                 b_name = str(row.get("分點名稱", "")).strip()
                 d_url = str(row.get("明細網址", "")).strip()
                 tot_net = int(row.get("買賣超(張)", 0) or 0)
-                if not b_name or not d_url:
+                if not b_name:
                     continue
-                if b_name not in broker_df_cache:
-                    df_fresh = fetch_single_broker_daily_series(d_url, earliest_w_start, f_date)
-                    broker_df_cache[b_name] = df_fresh
-                    if df_fresh is not None and not df_fresh.empty:
-                        storage.save_broker_daily_trades(b_name, df_fresh, sync_cloud=False)
-                    time.sleep(0.04)
-                df_cached_b = broker_df_cache.get(b_name)
+                df_cached_b = _get_or_fetch_broker_df(
+                    storage=storage,
+                    broker_df_cache=broker_df_cache,
+                    broker_name=b_name,
+                    detail_url=d_url,
+                    req_start=s_start,
+                    req_end=f_date,
+                    global_fetch_start=earliest_w_start,
+                    global_fetch_end=f_date,
+                    sleep_sec=0.04,
+                )
                 if df_cached_b is not None and not df_cached_b.empty:
                     df_win = df_cached_b[
                         (df_cached_b["日期"] >= s_start) & (df_cached_b["日期"] <= f_date)
@@ -467,11 +543,15 @@ def batch_sync_all_stocks_brokers(
     progress_callback=None
 ) -> str:
     """
-    【修訂說明 2026-11-28】【修改目的與防呆防錯原因】：
-    1. 修改目的：搭配修正後之 `_is_focus_series_complete`（正確讀取 `strg_broker_mixin` 回傳之 `"nets"` 鍵），
-       對資料庫中已存有有效近 10／20 日分點日況序列之交易日（`w10_ok` 且 `w20_ok`）直接略過（耗時 < 1ms 零網路請求），
-       不再重複抓已存在的月份（如 9～11 月），並精準接續補齊尚未建立之歷史月份（如 8 月及更早日期）。
-    2. 防呆防錯原因：已同時具備完整統計快照與日況序列之交易日自動略過不重抓；維持雲端庫下載失敗防覆蓋保護。
+    【修訂說明 2026-12-04】【修改目的與防呆防錯原因】：
+    1. 修改目的：徹底解決重複上網下載已存分點資料的三項根因：
+       (a) 統計排行（`broker_range_rank`）與分點日況（`broker_focus_daily_series`）分離檢查：
+           若該交易日 1/10/20 日統計排行已存在資料庫，直接沿用舊紀錄、絕不再上網重抓 `zco.djhtm` 統計表。
+       (b) 放寬日況完成門檻：只要 `w10` 與 `w20` 各自在買超或賣超任一邊已有有效序列，且統計排行也齊全，
+           直接略過該日（零網路請求）。
+       (c) 補抓前先翻本地 SQLite 舊帳本：透過 `_get_or_fetch_broker_df` 先查 `broker_daily_trades`，
+           本地資料庫已涵蓋該分點區間時直接切片寫入（零上網請求），唯有本地資料庫缺漏時才向富邦抓 120 日明細。
+    2. 防呆防錯原因：維持雲端庫下載失敗防覆蓋保護，且僅在實際寫入新資料時才推送雲端。
     """
     hist_list = load_stock_history()
     stock_items = []
@@ -508,6 +588,23 @@ def batch_sync_all_stocks_brokers(
             })
         return recs
 
+    def _recs_to_df(recs_list):
+        if not recs_list:
+            return pd.DataFrame(columns=["名次", "分點名稱", "體系", "買進(張)", "賣出(張)", "買賣超(張)", "佔比", "明細網址"])
+        rows = []
+        for idx_r, r in enumerate(recs_list[:10], start=1):
+            rows.append({
+                "名次": idx_r,
+                "分點名稱": str(r.get("name", "")).strip(),
+                "體系": str(r.get("sys", "")),
+                "買進(張)": int(r.get("buy", 0) or 0),
+                "賣出(張)": int(r.get("sell", 0) or 0),
+                "買賣超(張)": int(r.get("net", 0) or 0),
+                "佔比": str(r.get("ratio", "-")),
+                "明細網址": "",
+            })
+        return pd.DataFrame(rows)
+
     updated_stocks = 0
     updated_days_total = 0
     updated_focus_days_total = 0
@@ -533,178 +630,210 @@ def batch_sync_all_stocks_brokers(
         storage = StockChipStorage(code)
         df_k = storage.load_daily_k_df()
         if df_k is None or df_k.empty:
-            k_res = fetch_stock_daily_k(code, period="1y", force_refresh=False)
-            if k_res and k_res[0] is not None:
+            k_res = fetch_stock_daily_k(code, period="1y")
+            if k_res and len(k_res) >= 1 and k_res[0] is not None and not k_res[0].empty:
                 df_k = k_res[0]
+                storage.save_daily_k_df(df_k)
         if df_k is None or df_k.empty:
-            gc.collect()
+            if progress_callback:
+                progress_callback(idx_s, tot_n, code, c_name, "無日K交易日資料，略過")
             continue
 
-        trade_dates = [d.strftime("%Y-%m-%d") for d in df_k.index]
-        valid_pos = [i for i, d_s in enumerate(trade_dates) if d_s <= b_norm]
-        if not valid_pos:
-            gc.collect()
+        trade_dates = [
+            idx.strftime('%Y-%m-%d') if hasattr(idx, 'strftime') else str(idx)[:10]
+            for idx in df_k.index
+        ]
+        if not trade_dates:
             continue
 
-        anchor_pos = valid_pos[-1]
-        start_pos = max(0, anchor_pos - n_days + 1)
-        target_indices = list(range(anchor_pos, start_pos - 1, -1))
+        valid_indices = [i for i, d in enumerate(trade_dates) if d <= b_norm]
+        if not valid_indices:
+            if progress_callback:
+                progress_callback(idx_s, tot_n, code, c_name, f"無 <= {b_norm} 之交易日，略過")
+            continue
 
-        all_focus_map = storage.load_all_broker_focus_daily_series()
+        anchor_idx = valid_indices[-1]
+        start_idx = max(0, anchor_idx - n_days + 1)
+        earliest_global_start = trade_dates[max(0, start_idx - 120 + 1)]
+        anchor_end_str = trade_dates[anchor_idx]
 
-        pending_bundles = []
-        wrote_focus_series = False
-        consecutive_empty_days = 0
+        existing_ranks = storage.load_all_broker_range_ranks()
+        existing_focus = storage.load_all_broker_focus_daily_series()
 
-        for t_idx in target_indices:
-            end_d_str = trade_dates[t_idx]
-            existing_bundle = storage.load_broker_range_rank(end_d_str)
-            has_rank_snapshot = isinstance(existing_bundle, dict) and all(
-                isinstance(existing_bundle.get(f"w{w}"), dict)
-                and (existing_bundle[f"w{w}"].get("buy") or existing_bundle[f"w{w}"].get("sell"))
-                for w in (1, 10, 20)
-            )
+        stock_wrote_any = False
+        broker_df_cache = {}
+        day_positions = list(range(start_idx, anchor_idx + 1))
+        tot_days_this_stock = len(day_positions)
 
+        for d_step, t_idx in enumerate(day_positions, start=1):
+            f_date = trade_dates[t_idx]
             win_starts = {
-                1: end_d_str,
+                1: f_date,
                 10: trade_dates[max(0, t_idx - 10 + 1)],
                 20: trade_dates[max(0, t_idx - 20 + 1)],
             }
 
-            day_focus_map = all_focus_map.get(end_d_str, {})
-            w10_b = day_focus_map.get("w10", {}).get("top5_buy_series") or []
-            w10_s = day_focus_map.get("w10", {}).get("top5_sell_series") or []
-            w20_b = day_focus_map.get("w20", {}).get("top5_buy_series") or []
-            w20_s = day_focus_map.get("w20", {}).get("top5_sell_series") or []
+            day_rank_obj = existing_ranks.get(f_date) if isinstance(existing_ranks, dict) else None
+            has_rank_1 = bool(
+                isinstance(day_rank_obj, dict)
+                and isinstance(day_rank_obj.get("w1"), dict)
+                and (day_rank_obj["w1"].get("buy") or day_rank_obj["w1"].get("sell"))
+            )
+            has_rank_10 = bool(
+                isinstance(day_rank_obj, dict)
+                and isinstance(day_rank_obj.get("w10"), dict)
+                and (day_rank_obj["w10"].get("buy") or day_rank_obj["w10"].get("sell"))
+            )
+            has_rank_20 = bool(
+                isinstance(day_rank_obj, dict)
+                and isinstance(day_rank_obj.get("w20"), dict)
+                and (day_rank_obj["w20"].get("buy") or day_rank_obj["w20"].get("sell"))
+            )
+            all_ranks_exist = has_rank_1 and has_rank_10 and has_rank_20
 
-            w10_ok = _is_focus_series_complete(w10_b, win_starts[10], end_d_str) and _is_focus_series_complete(w10_s, win_starts[10], end_d_str)
-            w20_ok = _is_focus_series_complete(w20_b, win_starts[20], end_d_str) and _is_focus_series_complete(w20_s, win_starts[20], end_d_str)
+            day_f = existing_focus.get(f_date, {}) if isinstance(existing_focus, dict) else {}
+            w10_obj = day_f.get("w10", {})
+            w20_obj = day_f.get("w20", {})
+            w10_b_ok = _is_focus_series_complete(w10_obj.get("top5_buy_series") or [], win_starts[10], f_date)
+            w10_s_ok = _is_focus_series_complete(w10_obj.get("top5_sell_series") or [], win_starts[10], f_date)
+            w20_b_ok = _is_focus_series_complete(w20_obj.get("top5_buy_series") or [], win_starts[20], f_date)
+            w20_s_ok = _is_focus_series_complete(w20_obj.get("top5_sell_series") or [], win_starts[20], f_date)
 
-            need_w10 = not w10_ok
-            need_w20 = not w20_ok
-
-            if has_rank_snapshot and not need_w10 and not need_w20:
+            # 放寬完成門檻：只要統計表齊全，且 w10、w20 各自在買超或賣超任一邊已有有效序列即直接略過
+            w10_ok = w10_b_ok or w10_s_ok
+            w20_ok = w20_b_ok or w20_s_ok
+            if all_ranks_exist and w10_ok and w20_ok:
                 skipped_days_total += 1
-                consecutive_empty_days = 0
                 continue
 
             if progress_callback:
-                mode_lbl = "補齊分點日況" if has_rank_snapshot else "1/10/20日分點統計與日況"
-                progress_callback(idx_s, tot_n, code, c_name, f"擷取 {end_d_str}（{mode_lbl}）...")
+                progress_callback(
+                    idx_s, tot_n, code, c_name,
+                    f"補齊 {f_date}（{d_step}/{tot_days_this_stock}）..."
+                )
 
-            windows_to_fetch = (1, 10, 20) if not has_rank_snapshot else tuple(
-                w for w, flag in ((10, need_w10), (20, need_w20)) if flag
-            )
+            # 1. 統計排行（1/10/20日）：僅抓資料庫缺少的視窗，已存在的直接沿用舊紀錄，不重抓 zco.djhtm
             rank_dfs = {}
-            for w in windows_to_fetch:
-                df_b, df_s = fetch_stock_broker_range_ranking(code, win_starts[w], end_d_str)
+            need_save_rank = False
+            for w in (1, 10, 20):
+                s_str = win_starts[w]
+                w_exists = (w == 1 and has_rank_1) or (w == 10 and has_rank_10) or (w == 20 and has_rank_20)
+                if w_exists:
+                    w_old = day_rank_obj.get(f"w{w}", {})
+                    rank_dfs[w] = (_recs_to_df(w_old.get("buy") or []), _recs_to_df(w_old.get("sell") or []))
+                    continue
+                df_b, df_s = fetch_stock_broker_range_ranking(code, s_str, f_date)
                 if (df_b is None or df_b.empty) and (df_s is None or df_s.empty):
-                    time.sleep(0.12)
-                    df_b, df_s = fetch_stock_broker_range_ranking(code, win_starts[w], end_d_str)
+                    time.sleep(0.18)
+                    df_b, df_s = fetch_stock_broker_range_ranking(code, s_str, f_date)
                 rank_dfs[w] = (df_b, df_s)
+                need_save_rank = True
                 time.sleep(0.05)
 
-            if not has_rank_snapshot:
-                day_bundle = dict(existing_bundle) if isinstance(existing_bundle, dict) else {}
-                has_any = False
+            if need_save_rank:
+                bundle = dict(day_rank_obj) if isinstance(day_rank_obj, dict) else {}
+                has_any_rank = False
                 for w in (1, 10, 20):
+                    s_str = win_starts[w]
                     df_b, df_s = rank_dfs.get(w, (None, None))
                     b_recs = _df_to_rank_recs(df_b)
                     s_recs = _df_to_rank_recs(df_s)
                     if b_recs or s_recs:
-                        has_any = True
-                        lbl = end_d_str if w == 1 else f"{win_starts[w]} ~ {end_d_str}"
-                        day_bundle[f"w{w}"] = {
+                        has_any_rank = True
+                        lbl = f_date if w == 1 else f"{s_str} ~ {f_date}"
+                        bundle[f"w{w}"] = {
                             "range_label": lbl,
                             "buy": b_recs,
                             "sell": s_recs,
                         }
-                if has_any:
-                    pending_bundles.append((end_d_str, day_bundle))
-                    consecutive_empty_days = 0
-                else:
-                    consecutive_empty_days += 1
-                    # 富邦歷史分點保存上限約半年（120～130交易日），連續 5 日無資料即判定已達歷史起點並停止回溯
-                    if consecutive_empty_days >= 5:
-                        if progress_callback:
-                            progress_callback(
-                                idx_s, tot_n, code, c_name,
-                                f"已達富邦歷史保存起點（{end_d_str} 連續5日無資料），停止回溯"
-                            )
-                        break
+                if has_any_rank:
+                    storage.save_broker_range_rank(f_date, bundle, sync_cloud=False)
+                    existing_ranks[f_date] = bundle
+                    updated_days_total += 1
+                    stock_wrote_any = True
 
-            win_pairs = []
-            if need_w10:
-                win_pairs.append((10, win_starts[10]))
-            if need_w20:
-                win_pairs.append((20, win_starts[20]))
-
-            if win_pairs:
-                earliest_w_start = min(s_st for _, s_st in win_pairs)
-                broker_df_cache = {}
-                day_wrote_focus = False
-                for w_num, s_start in win_pairs:
-                    df_b, df_s = rank_dfs.get(w_num, (None, None))
-                    for side_key, df_side in (("buy", df_b), ("sell", df_s)):
-                        if df_side is None or df_side.empty:
+            # 2. 分點日況（w10 與 w20 前 5 名）：先翻本地 SQLite broker_daily_trades，缺的才抓網站
+            focus_wrote_this_day = False
+            for w in (10, 20):
+                if (w == 10 and w10_ok) or (w == 20 and w20_ok):
+                    continue
+                s_str = win_starts[w]
+                df_b, df_s = rank_dfs.get(w, (None, None))
+                # 若統計表是從舊紀錄載入而無明細網址，且本地 SQLite 也缺某分點時，才按需補查一次排行網址
+                need_url_lookup = True
+                for side_key, df_side in (("buy", df_b), ("sell", df_s)):
+                    if df_side is None or df_side.empty:
+                        continue
+                    for rank_idx, (_, row) in enumerate(df_side.head(5).iterrows(), start=1):
+                        b_name = str(row.get("分點名稱", "")).strip()
+                        d_url = str(row.get("明細網址", "")).strip()
+                        tot_net = int(row.get("買賣超(張)", 0) or 0)
+                        if not b_name:
                             continue
-                        for rank_idx, (_, row) in enumerate(df_side.head(5).iterrows(), start=1):
-                            b_name = str(row.get("分點名稱", "")).strip()
-                            d_url = str(row.get("明細網址", "")).strip()
-                            tot_net = int(row.get("買賣超(張)", 0) or 0)
-                            if not b_name or not d_url:
-                                continue
-                            if b_name not in broker_df_cache:
-                                if progress_callback:
-                                    progress_callback(
-                                        idx_s, tot_n, code, c_name,
-                                        f"補抓 {end_d_str} 分點日況：{b_name}..."
-                                    )
-                                df_fresh = fetch_single_broker_daily_series(d_url, earliest_w_start, end_d_str)
-                                broker_df_cache[b_name] = df_fresh
-                                if df_fresh is not None and not df_fresh.empty:
-                                    storage.save_broker_daily_trades(b_name, df_fresh, sync_cloud=False)
-                                time.sleep(0.04)
-                            df_cached_b = broker_df_cache.get(b_name)
-                            if df_cached_b is not None and not df_cached_b.empty:
-                                df_win = df_cached_b[
-                                    (df_cached_b["日期"] >= s_start) & (df_cached_b["日期"] <= end_d_str)
-                                ].copy()
-                                if not df_win.empty:
-                                    storage.save_broker_focus_daily_series(
-                                        focus_date=end_d_str,
-                                        window_days=w_num,
-                                        side=side_key,
-                                        rank_no=rank_idx,
-                                        broker_name=b_name,
-                                        total_net=tot_net,
-                                        df_trades=df_win,
-                                        sync_cloud=False
-                                    )
-                                    wrote_focus_series = True
-                                    day_wrote_focus = True
-                if day_wrote_focus:
-                    updated_focus_days_total += 1
-                broker_df_cache.clear()
+                        if not d_url and need_url_lookup:
+                            df_chk = storage.load_broker_daily_series(b_name, s_str, f_date)
+                            if (df_chk is None or df_chk.empty) and b_name not in broker_df_cache:
+                                df_b_u, df_s_u = fetch_stock_broker_range_ranking(code, s_str, f_date)
+                                rank_dfs[w] = (df_b_u, df_s_u)
+                                df_cur_side = df_b_u if side_key == "buy" else df_s_u
+                                if df_cur_side is not None and not df_cur_side.empty:
+                                    m_rows = df_cur_side[df_cur_side["分點名稱"] == b_name]
+                                    if not m_rows.empty:
+                                        d_url = str(m_rows.iloc[0].get("明細網址", "")).strip()
+                                need_url_lookup = False
 
-        if (pending_bundles or wrote_focus_series) and not is_cloud_db_pull_failed(code):
-            for end_d_str, day_bundle in pending_bundles:
-                storage.save_broker_range_rank(end_d_str, day_bundle, sync_cloud=False)
-                updated_days_total += 1
-            sync_db_push(code)
+                        df_cached_b = _get_or_fetch_broker_df(
+                            storage=storage,
+                            broker_df_cache=broker_df_cache,
+                            broker_name=b_name,
+                            detail_url=d_url,
+                            req_start=s_str,
+                            req_end=f_date,
+                            global_fetch_start=earliest_global_start,
+                            global_fetch_end=anchor_end_str,
+                            sleep_sec=0.05,
+                        )
+                        if df_cached_b is not None and not df_cached_b.empty:
+                            df_win = df_cached_b[
+                                (df_cached_b["日期"] >= s_str) & (df_cached_b["日期"] <= f_date)
+                            ].copy()
+                            if not df_win.empty:
+                                storage.save_broker_focus_daily_series(
+                                    focus_date=f_date,
+                                    window_days=w,
+                                    side=side_key,
+                                    rank_no=rank_idx,
+                                    broker_name=b_name,
+                                    total_net=tot_net,
+                                    df_trades=df_win,
+                                    sync_cloud=False
+                                )
+                                focus_wrote_this_day = True
+                                stock_wrote_any = True
+
+            if focus_wrote_this_day:
+                updated_focus_days_total += 1
+
+        broker_df_cache.clear()
+        if stock_wrote_any:
             updated_stocks += 1
+            if progress_callback:
+                progress_callback(idx_s, tot_n, code, c_name, "同步上傳分點統計與分點日況至雲端...")
+            sync_db_push(code)
+        else:
+            if progress_callback:
+                progress_callback(idx_s, tot_n, code, c_name, "統計與分點日況皆已完整，略過")
 
-        time.sleep(0.15)
-        del df_k, pending_bundles
         gc.collect()
+        time.sleep(0.05)
 
-    summary = (
-        f"批次分點增補完成（統計基準日 {b_norm} 往前 {n_days} 個交易日）："
-        f"共檢查 {tot_n} 檔個股，實際補齊 {updated_stocks} 檔（新增 {updated_days_total} 筆統計快照、補齊 {updated_focus_days_total} 筆分點日況序列），"
-        f"略過已完整存在 {skipped_days_total} 筆。"
-    )
+    warn_suffix = ""
     if pull_failed_stocks:
-        summary += f" ⚠️ 以下 {len(pull_failed_stocks)} 檔雲端庫下載失敗已啟動防覆蓋保護略過：{', '.join(pull_failed_stocks)}。"
-    return summary
+        warn_suffix = f"；⚠️ 雲端庫下載失敗已略過防覆蓋（{len(pull_failed_stocks)} 檔）：{'、'.join(pull_failed_stocks)}"
 
+    return (
+        f"全市場個股分點統計與日況批次增補完成！基準日：{b_norm}（往前 {n_days} 個交易日），"
+        f"共處理 {tot_n} 檔個股，實際增補 {updated_stocks} 檔（新增統計日 {updated_days_total} 日、新增日況日 {updated_focus_days_total} 日），"
+        f"自動略過已完整交易日 {skipped_days_total} 日{warn_suffix}。"
+    )
 ## EOF ftch_broker.py
