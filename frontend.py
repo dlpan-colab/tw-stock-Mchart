@@ -1,14 +1,14 @@
 """
 frontend.py - 前端 HTML/CSS 渲染模組（主圖、指標、環境指標、籌碼與分點總入口）
-(依邏輯職責拆分為 frnt_broker.py、frnt_env_chip.py 與本主圖/指標渲染總入口，維持 100% 向後相容匯出，並新增 K 線圖任選 2 日高/低點畫延伸直線與點選確認刪除功能)
-版本: 202612041950
+(依邏輯職責拆分為 frnt_broker.py、frnt_env_chip.py 與本主圖/指標渲染總入口，維持 100% 向後相容匯出，並支援 K 線圖任選 2 日高/低點畫黑色延伸直線、依純股票代號永久保存與點選確認刪除)
+版本: 202612041958
 """
 
 import json
 import pandas as pd
 
 MODULE_NAME = "frontend"
-MODULE_VERSION = "202612041950"
+MODULE_VERSION = "202612041958"
 
 from frnt_broker import (
     COMMON_CSS,
@@ -37,7 +37,7 @@ function scheduleBlurParentInputs(){blurParentInputs();setTimeout(blurParentInpu
 """
 
 
-def get_legend_html(version_tag: str = "202612041950") -> str:
+def get_legend_html(version_tag: str = "202612041958") -> str:
     """
     【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
     1. 修改目的：依需求縮減頂部圖例區塊，僅保留 `📌 圖例說明： ▲ 周轉≥10% ｜ ▼ 周轉≥20%` 單行顯示，
@@ -65,11 +65,11 @@ def get_top_chart_html(
     """
     【修訂說明 2026-12-04】【修改目的與防呆防錯原因】：
     1. 修改目的：
-       - 於 K 線主圖上方資訊條右側新增「📐 畫趨勢線」互動工具，支援在 K 線圖上任選 2 日的最高點或最低點，
-         自動向兩端延伸畫出直線（直線兩端 Y 值嚴格落於當前視窗 Y 軸最小／最大值邊界內，並隨平移縮放即時重算交點）。
-       - 非畫線模式下再次點選已畫直線，於圖表中央彈出確認刪除對話框，經確認後才執行刪除；並依個股保存於 localStorage。
+       - 趨勢線改以純股票代號（自圖表標題括號內擷取，如 `(2344)` -> `2344`）作為 `localStorage` 永久鍵名，
+         確保切換個股、重新載入頁面或重啟瀏覽器後趨勢線依然永久保存（除非使用者點選確認刪除）。
+       - 將趨勢線與兩端圓點顏色統一改為黑色實線（`#0f172a`），僅點選待刪除時亮橘色高亮。
     2. 防呆防錯原因：
-       - 透過點擊位移門檻（`<= 7px`）嚴格區分單純點擊與手指拖曳平移，避免滑動 K 線時誤觸選點或彈出刪除視窗。
+       - 同時支援自標題與 `chart_id` 解析純股票代號（排除純時間戳數字），確保任何個股與指數皆有唯一穩定儲存鍵。
        - 完整保留台北氣候兩列燈號、`scheduleBlurParentInputs()` 防手機鍵盤彈出與跨圖同步功能。
     """
     n_pts = len(df)
@@ -84,8 +84,8 @@ def get_top_chart_html(
     <style>
       .tl-toolbar{display:inline-flex;align-items:center;gap:6px;margin-left:8px;vertical-align:middle}
       .tl-btn{font-size:11.5px;padding:1px 7px;border-radius:4px;border:1px solid #94a3b8;background:#fff;color:#1e293b;cursor:pointer;font-weight:600;line-height:1.35}
-      .tl-btn.active{background:#1d4ed8;color:#fff;border-color:#1d4ed8}
-      .tl-hint{font-size:11px;color:#1d4ed8;font-weight:bold}
+      .tl-btn.active{background:#0f172a;color:#fff;border-color:#0f172a}
+      .tl-hint{font-size:11px;color:#0f172a;font-weight:bold}
       .tl-modal-mask{position:absolute;inset:0;background:rgba(15,23,42,0.35);display:none;align-items:center;justify-content:center;z-index:2000}
       .tl-modal-box{background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:12px 16px;box-shadow:0 8px 24px rgba(15,23,42,0.22);max-width:290px;width:86%;text-align:center}
       .tl-modal-title{font-size:13.5px;font-weight:bold;color:#0f172a;margin-bottom:6px}
@@ -129,9 +129,21 @@ def get_top_chart_html(
       var baseShapes=Array.isArray(pTop.layout.shapes)?pTop.layout.shapes.slice():[];
       if(weatherEnabled){baseShapes.push({type:'rect',xref:'paper',x0:0,x1:1,yref:'paper',y0:-0.235,y1:-0.088,fillcolor:'rgba(226,232,240,0.92)',line:{color:'rgba(148,163,184,0.95)',width:1}});}
 
-      var stockKey='mchart_tlines_'+String('__CID__').replace(/^mchart_top_/,'');
+      function resolvePureStockKey(){var titleTxt='';
+        try{if(pTop&&pTop.layout&&pTop.layout.title){titleTxt=typeof pTop.layout.title==='string'?pTop.layout.title:(pTop.layout.title.text||'');}}catch(e){}
+        var cleanTitle=String(titleTxt).replace(/<[^>]*>/g,' ');
+        var m=cleanTitle.match(/\(([A-Za-z0-9\^.\-]+)\)/);
+        if(m&&m[1]){var cand=m[1].trim().toUpperCase();if(cand!=='上市'&&cand!=='上櫃'&&cand!=='指數')return 'mchart_tlines_v2_'+cand;}
+        var cidRaw=String('__CID__').replace(/^mchart_top_/,'');
+        var parts=cidRaw.split('_');
+        for(var i=0;i<parts.length;i++){var p=parts[i].trim().toUpperCase();if(p&&!/^\d{8,}$/.test(p))return 'mchart_tlines_v2_'+p;}
+        return 'mchart_tlines_v2_'+cidRaw;
+      }
+      var stockKey=resolvePureStockKey();
       var trendLines=[];
-      try{var rawSaved=window.localStorage.getItem(stockKey);if(rawSaved){var parsed=JSON.parse(rawSaved);if(Array.isArray(parsed))trendLines=parsed;}}catch(e){}
+      try{var rawSaved=window.localStorage.getItem(stockKey);
+        if(rawSaved){var parsed=JSON.parse(rawSaved);if(Array.isArray(parsed))trendLines=parsed;}
+      }catch(e){}
       var drawMode=false,pendingPt=null,selectedLineId=null,lastFocusIdx=initEnd;
       var downClientX=0,downClientY=0,lastTouchTime=0;
 
@@ -215,8 +227,7 @@ def get_top_chart_html(
           var seg=computeClippedLineSegment(tl,r0,r1,yMin,yMax);
           if(!seg)continue;
           var isSel=(selectedLineId&&tl.id===selectedLineId);
-          var isHighSide=(tl.kind==='high');
-          var lineCol=isSel?'#f59e0b':(isHighSide?'#e11d48':'#0284c7');
+          var lineCol=isSel?'#f59e0b':'#0f172a';
           shapes.push({type:'line',xref:'x',yref:'y',x0:seg.pA.x,y0:seg.pA.y,x1:seg.pB.x,y1:seg.pB.y,
             line:{color:lineCol,width:isSel?3.2:2.0,dash:'solid'}
           });
@@ -233,7 +244,7 @@ def get_top_chart_html(
           var spanY2=Math.max(0.06,(yMax-yMin)*0.018);
           shapes.push({type:'circle',xref:'x',yref:'y',
             x0:pendingPt.idx-spanX2,x1:pendingPt.idx+spanX2,y0:pendingPt.y-spanY2,y1:pendingPt.y+spanY2,
-            fillcolor:'#f59e0b',line:{color:'#1e293b',width:1.5}
+            fillcolor:'#0f172a',line:{color:'#f59e0b',width:1.8}
           });
         }
         return shapes;
