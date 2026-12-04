@@ -1,14 +1,14 @@
 """
 frontend.py - 前端 HTML/CSS 渲染模組（主圖、指標、環境指標、籌碼與分點總入口）
-(依邏輯職責拆分為 frnt_broker.py、frnt_env_chip.py 與本主圖/指標渲染總入口，維持 100% 向後相容匯出，並支援 K 線圖任選 2 日高/低點畫黑色延伸直線、依純股票代號永久保存與點選確認刪除)
-版本: 202612041958
+(依邏輯職責拆分為 frnt_broker.py、frnt_env_chip.py 與本主圖/指標渲染總入口，維持 100% 向後相容匯出，並支援 K 線圖任選 2 日高/低點畫黑色延伸直線、左右鍵/觸控點選、穿透頭底標註與純股票代號永久保存)
+版本: 202612042015
 """
 
 import json
 import pandas as pd
 
 MODULE_NAME = "frontend"
-MODULE_VERSION = "202612041958"
+MODULE_VERSION = "202612042015"
 
 from frnt_broker import (
     COMMON_CSS,
@@ -37,7 +37,7 @@ function scheduleBlurParentInputs(){blurParentInputs();setTimeout(blurParentInpu
 """
 
 
-def get_legend_html(version_tag: str = "202612041958") -> str:
+def get_legend_html(version_tag: str = "202612042015") -> str:
     """
     【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
     1. 修改目的：依需求縮減頂部圖例區塊，僅保留 `📌 圖例說明： ▲ 周轉≥10% ｜ ▼ 周轉≥20%` 單行顯示，
@@ -65,12 +65,10 @@ def get_top_chart_html(
     """
     【修訂說明 2026-12-04】【修改目的與防呆防錯原因】：
     1. 修改目的：
-       - 趨勢線改以純股票代號（自圖表標題括號內擷取，如 `(2344)` -> `2344`）作為 `localStorage` 永久鍵名，
-         確保切換個股、重新載入頁面或重啟瀏覽器後趨勢線依然永久保存（除非使用者點選確認刪除）。
-       - 將趨勢線與兩端圓點顏色統一改為黑色實線（`#0f172a`），僅點選待刪除時亮橘色高亮。
+       - 同時支援滑鼠左鍵、滑鼠右鍵（攔截 `contextmenu` 避免瀏覽器右鍵選單干擾）與手機單指輕點選點畫線及點選刪除直線。
+       - 為 Plotly `infolayer` / `annotation` 標註層加上 `pointer-events: none !important`，讓點擊直接穿透 `〔頭〕`、`〔底〕` 與氣候標註文字，確保所有交易日 100% 皆可點選。
     2. 防呆防錯原因：
-       - 同時支援自標題與 `chart_id` 解析純股票代號（排除純時間戳數字），確保任何個股與指數皆有唯一穩定儲存鍵。
-       - 完整保留台北氣候兩列燈號、`scheduleBlurParentInputs()` 防手機鍵盤彈出與跨圖同步功能。
+       - 完整保留純股票代號 `localStorage` 永久保存、黑色實線趨勢線、台北氣候兩列燈號與 `scheduleBlurParentInputs()` 功能。
     """
     n_pts = len(df)
     end_idx = n_pts - 1 if initial_end_idx is None else initial_end_idx
@@ -82,6 +80,7 @@ def get_top_chart_html(
 
     tpl = COMMON_CSS + """
     <style>
+      .touch-plot-box .infolayer,.touch-plot-box .annotation-text-g,.touch-plot-box g.annotation{pointer-events:none!important}
       .tl-toolbar{display:inline-flex;align-items:center;gap:6px;margin-left:8px;vertical-align:middle}
       .tl-btn{font-size:11.5px;padding:1px 7px;border-radius:4px;border:1px solid #94a3b8;background:#fff;color:#1e293b;cursor:pointer;font-weight:600;line-height:1.35}
       .tl-btn.active{background:#0f172a;color:#fff;border-color:#0f172a}
@@ -145,7 +144,7 @@ def get_top_chart_html(
         if(rawSaved){var parsed=JSON.parse(rawSaved);if(Array.isArray(parsed))trendLines=parsed;}
       }catch(e){}
       var drawMode=false,pendingPt=null,selectedLineId=null,lastFocusIdx=initEnd;
-      var downClientX=0,downClientY=0,lastTouchTime=0;
+      var downClientX=0,downClientY=0,lastTouchTime=0,lastTapHandledAt=0;
 
       function saveTrendLines(){try{window.localStorage.setItem(stockKey,JSON.stringify(trendLines));}catch(e){}}
 
@@ -307,6 +306,9 @@ def get_top_chart_html(
       }
 
       function handleChartTap(clientX,clientY){if(!elTop||!elTop._fullLayout)return;
+        var nowTs=Date.now();
+        if(nowTs-lastTapHandledAt<160)return;
+        lastTapHandledAt=nowTs;
         var rect=elTop.getBoundingClientRect();
         var relX=clientX-rect.left,relY=clientY-rect.top;
         var xa=elTop._fullLayout.xaxis,ya=elTop._fullLayout.yaxis;
@@ -364,7 +366,7 @@ def get_top_chart_html(
         }
         var maHtml='<span style="color:#2563eb;font-weight:bold;">MA5:'+fmtNum(ma5s[idx])+'</span> <span style="color:#ca8a04;font-weight:bold;">MA20:'+fmtNum(ma20s[idx])+'</span> <span style="color:#9b59b6;font-weight:bold;">MA60:'+fmtNum(ma60s[idx])+'</span>';
         var hintTxt='';
-        if(drawMode){hintTxt=pendingPt?(' <span class="tl-hint">已選第1點('+pendingPt.date+' '+(pendingPt.kind==='high'?'高':'低')+fmtNum(pendingPt.y)+')，請點第2日高/低點</span>'):' <span class="tl-hint">請點選第1日高/低點</span>';
+        if(drawMode){hintTxt=pendingPt?(' <span class="tl-hint">已選第1點('+pendingPt.date+' '+(pendingPt.kind==='high'?'高':'低')+fmtNum(pendingPt.y)+')，請左右鍵點第2日高/低點</span>'):' <span class="tl-hint">請左右鍵點選第1日高/低點</span>';
         }
         var toolHtml='<span class="tl-toolbar"><button type="button" id="__CID___btn_tl" class="tl-btn'+(drawMode?' active':'')+'">'+(drawMode?'✖ 取消畫線':'📐 畫趨勢線')+'</button>'+hintTxt+'</span>';
         info1.innerHTML='<span class="tag-lbl"><b>'+d+'</b></span>開:<span class="'+(o>prev?'val-up':(o<prev?'val-dn':''))+'">'+fmtNum(o)+'</span> 高:<span class="'+(h>prev?'val-up':(h<prev?'val-dn':''))+'">'+fmtNum(h)+'</span> 低:<span class="'+(l>prev?'val-up':(l<prev?'val-dn':''))+'">'+fmtNum(l)+'</span> 收:<span class="'+cls+'">'+fmtNum(c)+' ('+(diff>0?'+':'')+fmtNum(diff)+', '+(pct>0?'+':'')+fmtNum(pct)+'%)</span> 量:'+fmtNum(vols[idx],0)+'張 <span class="tag-lbl"><b>換手:'+fmtNum(turnovers[idx])+'%</b></span> '+maHtml+wHtml+toolHtml;
@@ -431,6 +433,10 @@ def get_top_chart_html(
           }
         }
         function onMouseDown(e){downClientX=e.clientX;downClientY=e.clientY;}
+        function onContextMenu(e){if(modalEl&&modalEl.style.display==='flex')return;
+          e.preventDefault();
+          handleChartTap(e.clientX,e.clientY);
+        }
         function onRelease(e){scheduleBlurParentInputs();
           if(!e)return;
           if(modalEl&&modalEl.style.display==='flex')return;
@@ -444,10 +450,11 @@ def get_top_chart_html(
           }
         }
         function onLeave(){lineX.style.display='none';lineY.style.display='none';broadcastToSiblings({type:'MCHART_SYNC_FOCUS',idx:-1,showLine:false});}
-        elTop.addEventListener('mousedown',onMouseDown);
+        elTop.addEventListener('mousedown',onMouseDown,true);
+        elTop.addEventListener('contextmenu',onContextMenu,true);
         elTop.addEventListener('mousemove',onMove);elTop.addEventListener('touchmove',onMove,{passive:true});
         elTop.addEventListener('touchstart',onMove,{passive:true});elTop.addEventListener('touchend',onRelease,{passive:true});
-        elTop.addEventListener('touchcancel',onRelease,{passive:true});elTop.addEventListener('mouseup',onRelease);
+        elTop.addEventListener('touchcancel',onRelease,{passive:true});elTop.addEventListener('mouseup',onRelease,true);
         elTop.addEventListener('mouseleave',onLeave);
       });
     })();</script>"""
