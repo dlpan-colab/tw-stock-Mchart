@@ -1,7 +1,7 @@
 """
 app_broker_cache.py - 個股分點與大盤八大官股快取組裝模組
-(自 app.py 依邏輯職責拆分，開放歷史關注交易日補抓與顯示近 10/20/60/120/180/240 日個股分點逐日明細，並支援依指定基準日與交易日數逐日增補分點統計與分點日況，以及計算自資料庫首筆起算之固定基準日長期累積買賣超序列、固定鎖定最後交易日之指定分點近240日序列，並將單一分點逐日明細抓取上限由前 5 名放寬至前 10 名)
-版本: 202612052320
+(自 app.py 依邏輯職責拆分，開放歷史關注交易日補抓與顯示近 10/20/60/120/180/240 日個股分點逐日明細，並支援依指定基準日與交易日數逐日增補分點統計與分點日況，以及計算自資料庫首筆起算之固定基準日長期累積買賣超序列、固定鎖定最後交易日之指定分點近240日序列，並將分點逐日明細抓取與呈現範圍放寬至買超前10名／賣超前10名)
+版本: 202612052335
 """
 
 import sqlite3
@@ -21,7 +21,7 @@ from data_fetcher import (
 )
 
 MODULE_NAME = "app_broker_cache"
-MODULE_VERSION = "202612052320"
+MODULE_VERSION = "202612052335"
 
 BROKER_DAILY_WINDOWS = (10, 20, 60, 120, 180, 240)
 
@@ -64,7 +64,7 @@ def _load_all_broker_daily_maps(storage: StockChipStorage) -> tuple:
     【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
     1. 修改目的：一次性讀取本地 SQLite `broker_daily_trades` 全歷史逐日買賣超明細，
        同時建立 `daily_maps`（`{broker_name: {trade_date: net_sheets}}`）與 `cum_maps`（自資料庫首筆有效紀錄日起算之固定基準日累積買賣超），
-       供動態組裝近 10/20/60/120/180/240 日前 5 大買超／賣超分點與固定鎖定最後交易日之指定分點近 240 日每日柱狀圖與累積折線（零額外網路請求）。
+       供動態組裝近 10/20/60/120/180/240 日前 10 大買超／賣超分點與固定鎖定最後交易日之指定分點近 240 日每日柱狀圖與累積折線（零額外網路請求）。
     2. 防呆防錯原因：僅查詢本地已存在之 SQLite，遇空表或異常安全回傳空字典。
     """
     try:
@@ -134,12 +134,13 @@ def _build_dynamic_window_top5_series(
     win_dates: list,
     daily_maps: dict,
     cum_maps: dict,
-    min_required_days: int = 1
+    min_required_days: int = 1,
+    top_n: int = 10
 ) -> tuple:
     """
     【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
     1. 修改目的：依據本地 SQLite `broker_daily_trades` 已存之逐日明細，於指定交易日視窗 `win_dates`（近 10/20/60/120/180/240 日）
-       加總各券商分點區間買賣超，選出買超前 5 名與賣超前 5 名分點，並直接切片該視窗每日買賣超柱狀序列（`nets`）
+       加總各券商分點區間買賣超，選出買超前 10 名與賣超前 10 名分點，並直接切片該視窗每日買賣超柱狀序列（`nets`）
        與固定以資料庫首筆有效紀錄日為基準日之累積庫存折線（`cum_nets`）。
     2. 防呆防錯原因：若本地資料庫於該視窗內實際有交易紀錄之天數不足 `min_required_days`，回傳空陣列，
        讓前端正確顯示尚無該區間明細之提示，避免以殘缺天數誤導排名。
@@ -165,8 +166,9 @@ def _build_dynamic_window_top5_series(
     if len(covered_dates) < max(1, int(min_required_days)):
         return [], []
 
-    buy_candidates = sorted([x for x in broker_totals if x[1] > 0], key=lambda item: item[1], reverse=True)[:5]
-    sell_candidates = sorted([x for x in broker_totals if x[1] < 0], key=lambda item: item[1])[:5]
+    limit_n = max(1, int(top_n or 10))
+    buy_candidates = sorted([x for x in broker_totals if x[1] > 0], key=lambda item: item[1], reverse=True)[:limit_n]
+    sell_candidates = sorted([x for x in broker_totals if x[1] < 0], key=lambda item: item[1])[:limit_n]
 
     def _pack_list(cands):
         res = []
@@ -322,9 +324,10 @@ def get_cached_broker_payload(
     """
     【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
     1. 修改目的：
-       - 將個股強制重抓與一般缺漏即時補抓時抓取單一分點逐日明細的上限，由買超／賣超前 5 名放寬至前 10 名（`head(10)`），
-         並共用本地 SQLite `broker_daily_trades` 全歷史明細組裝 `w10`～`w240` 與頂層固定清單 `custom_broker_240d_list`。
-    2. 防呆防錯原因：同分點透過 `shared_broker_df_cache` 與 `broker_df_cache` 去重，僅抓取一次並存入 SQLite。
+       - 將個股分點日況（`w10`～`w240`）的買超與賣超分點呈現數量由前 5 名放寬至前 10 名（`top_n=10`），
+         若資料庫預存的 `broker_focus_daily_series` 尚停留在舊版前 5 名且本地 SQLite `broker_daily_trades` 已存有更完整分點明細，
+         自動由本地 SQLite 即時組裝補足至買超前 10 名／賣超前 10 名（零額外網路請求）。
+    2. 防呆防錯原因：維持既有快取鍵結構與頂層 `custom_broker_240d_list` 固定清單機制。
     """
     code = str(stock_id).strip().upper()
     is_gov_idx = is_tw_index_with_gov_brokers(code)
@@ -438,11 +441,11 @@ def get_cached_broker_payload(
                 bundle[w_key] = w_obj
 
             w_focus = focus_day_obj.get(w_key, {})
-            buy_list = [dict(x) for x in (w_focus.get("top5_buy_series") or []) if isinstance(x, dict)]
-            sell_list = [dict(x) for x in (w_focus.get("top5_sell_series") or []) if isinstance(x, dict)]
+            buy_list = [dict(x) for x in (w_focus.get("top5_buy_series") or []) if isinstance(x, dict)][:10]
+            sell_list = [dict(x) for x in (w_focus.get("top5_sell_series") or []) if isinstance(x, dict)][:10]
 
-            # 若 w60/w120/w180/w240（或尚未預打包之視窗）尚無預存小包裹，直接由本地 SQLite broker_daily_trades 即時組裝
-            if not buy_list and not sell_list and t_pos is not None and all_broker_daily_maps:
+            # 若預存小包裹為空或僅有舊版前 5 名（<=5），嘗試直接由本地 SQLite broker_daily_trades 組裝完整前 10 名
+            if t_pos is not None and all_broker_daily_maps and (len(buy_list) <= 5 or len(sell_list) <= 5):
                 w_start_pos = max(0, t_pos - w + 1)
                 win_dts = [str(trade_dates_tuple[k])[:10] for k in range(w_start_pos, t_pos + 1)]
                 min_req = 1 if w <= 20 else max(1, int(len(win_dts) * 0.6))
@@ -451,10 +454,11 @@ def get_cached_broker_payload(
                     daily_maps=all_broker_daily_maps,
                     cum_maps=all_broker_cum_maps,
                     min_required_days=min_req,
+                    top_n=10,
                 )
-                if dyn_buy or dyn_sell:
-                    w_obj["top5_buy_series"] = dyn_buy
-                    w_obj["top5_sell_series"] = dyn_sell
+                if len(dyn_buy) > len(buy_list) or len(dyn_sell) > len(sell_list):
+                    w_obj["top5_buy_series"] = dyn_buy if dyn_buy else buy_list
+                    w_obj["top5_sell_series"] = dyn_sell if dyn_sell else sell_list
                     continue
 
             for s_item in buy_list:
