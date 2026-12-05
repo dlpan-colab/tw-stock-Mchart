@@ -1,7 +1,7 @@
 """
 app_stock_view.py - 主頁籤 2「📈 個股」介面渲染模組
-(自 app.py 依邏輯職責拆分，維持上下雙複合選單、共用主圖與五大子頁籤互動機制，並整合四鍵同列、獨立代號輸入框與官方雙向元件輕量 trend_lines.json 跨裝置雲端同步)
-版本: 202612051735
+(自 app.py 依邏輯職責拆分，維持上下雙複合選單、共用主圖與五大子頁籤互動機制，並整合四鍵同列、獨立代號輸入框與官方雙向元件輕量 trend_lines.json 跨裝置雲端同步及舊資料庫自動救援對齊)
+版本: 202612060030
 """
 
 import re
@@ -42,7 +42,7 @@ from ftch_vix import (
 )
 
 MODULE_NAME = "app_stock_view"
-MODULE_VERSION = "202612051735"
+MODULE_VERSION = "202612060030"
 
 
 def _on_direct_code_input_change():
@@ -75,11 +75,11 @@ def render_stock_tab(
     get_figures_fn,
 ):
     """
-    【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
+    【修訂說明 2026-12-06】【修改目的與防呆防錯原因】：
     1. 修改目的：
-       - 改採 Streamlit 官方標準雙向元件 `render_top_chart_component` 渲染共用 K 線主圖，
-         徹底免除跨域沙盒阻擋；畫出或刪除趨勢線時直接接收回傳值並寫入輕量 `trend_lines.json` 上傳雲端。
-       - 於頁面初次載入時自雲端拉取輕量 `trend_lines.json`（僅約 1～2 KB，換股時直接讀取本地快取零下載延遲）。
+       - 呼叫 `get_stock_trend_lines` 時一併傳入 `trade_dates=trade_dates_list_all`，確保從舊版 `.db` 救回的趨勢線
+         與既有 `trend_lines.json` 紀錄精準對齊當前 K 線日期索引。
+       - 檢核 `save_stock_trend_lines` 回傳狀態，若雲端寫入異常時於畫面上顯性提示，避免靜默失敗。
     2. 防呆防錯原因：完整保留台北氣候變化燈號、五大獨立子頁籤與所有既有多空指標功能 100% 不變。
     """
     auth_st = cloud_sync.get_auth_status()
@@ -263,9 +263,13 @@ def render_stock_tab(
             enabled=weather_enabled,
         )
 
-        # 僅於本工作階段首次載入時向雲端拉取輕量 trend_lines.json（約 1~2 KB），之後換股零下載延遲
+        # 僅於本工作階段首次載入時向雲端拉取輕量 trend_lines.json（約 1~2 KB），之後換股零下載延遲並自動對齊日期索引
         need_initial_tl_pull = not bool(st.session_state.get("trend_lines_cloud_pulled", False))
-        stored_trend_lines = get_stock_trend_lines(pure_ticker, force_pull=need_initial_tl_pull)
+        stored_trend_lines = get_stock_trend_lines(
+            pure_ticker,
+            force_pull=need_initial_tl_pull,
+            trade_dates=trade_dates_list_all,
+        )
         if need_initial_tl_pull:
             st.session_state.trend_lines_cloud_pulled = True
 
@@ -296,7 +300,9 @@ def render_stock_tab(
                 last_handled_ts = str(st.session_state.get("last_tl_comp_ts", ""))
                 if not ret_ts or ret_ts != last_handled_ts:
                     st.session_state.last_tl_comp_ts = ret_ts
-                    save_stock_trend_lines(ret_code, ret_lines)
+                    save_ok = save_stock_trend_lines(ret_code, ret_lines)
+                    if not save_ok:
+                        st.warning("⚠️ 趨勢線寫入雲端 `trend_lines.json` 未確認成功，請檢查 Google Drive `StockApp` 資料夾內是否已有 `trend_lines.json`。")
         elif comp_ret is None:
             # 備援：僅於 mchart_top_component 尚未存在時退回舊版 HTML 渲染
             import os
