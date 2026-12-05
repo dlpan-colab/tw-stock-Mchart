@@ -1,7 +1,7 @@
 """
 app_broker_cache.py - 個股分點與大盤八大官股快取組裝模組
-(自 app.py 依邏輯職責拆分，開放歷史關注交易日補抓與顯示近 10/20/60/120/180/240 日個股分點逐日明細，並支援依指定基準日與交易日數逐日增補分點統計與分點日況，以及計算自資料庫首筆起算之固定基準日長期累積買賣超序列)
-版本: 202612051627
+(自 app.py 依邏輯職責拆分，開放歷史關注交易日補抓與顯示近 10/20/60/120/180/240 日個股分點逐日明細，並支援依指定基準日與交易日數逐日增補分點統計與分點日況，以及計算自資料庫首筆起算之固定基準日長期累積買賣超序列與指定分點近240日序列)
+版本: 202612052205
 """
 
 import sqlite3
@@ -21,7 +21,7 @@ from data_fetcher import (
 )
 
 MODULE_NAME = "app_broker_cache"
-MODULE_VERSION = "202612051627"
+MODULE_VERSION = "202612052205"
 
 BROKER_DAILY_WINDOWS = (10, 20, 60, 120, 180, 240)
 
@@ -64,7 +64,7 @@ def _load_all_broker_daily_maps(storage: StockChipStorage) -> tuple:
     【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
     1. 修改目的：一次性讀取本地 SQLite `broker_daily_trades` 全歷史逐日買賣超明細，
        同時建立 `daily_maps`（`{broker_name: {trade_date: net_sheets}}`）與 `cum_maps`（自資料庫首筆有效紀錄日起算之固定基準日累積買賣超），
-       供動態組裝近 10/20/60/120/180/240 日前 5 大買超／賣超分點之每日柱狀圖與固定基準日累積折線（零額外網路請求）。
+       供動態組裝近 10/20/60/120/180/240 日前 5 大買超／賣超分點與指定分點近 240 日每日柱狀圖與固定基準日累積折線（零額外網路請求）。
     2. 防呆防錯原因：僅查詢本地已存在之 SQLite，遇空表或異常安全回傳空字典。
     """
     try:
@@ -186,6 +186,48 @@ def _build_dynamic_window_top5_series(
     return _pack_list(buy_candidates), _pack_list(sell_candidates)
 
 
+def _build_custom_broker_240d_list(
+    win_dates_240: list,
+    daily_maps: dict,
+    cum_maps: dict
+) -> list:
+    """
+    【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
+    1. 修改目的：供「📈 分點日況 → 指定分點下拉選單」使用，彙整資料庫中所有在近 240 個交易日內有進出紀錄的分點
+       （依近 240 日買賣超絕對值由大到小排序），回傳各分點近 240 日逐日買賣超柱狀陣列（`nets`）與自資料庫首筆起算之長期累積庫存折線（`cum_nets`）。
+    2. 防呆防錯原因：全數讀取本地已快取字典，不產生額外資料庫或網路查詢；若無資料則安全回傳空陣列。
+    """
+    if not win_dates_240 or not daily_maps:
+        return []
+
+    win_set = set(win_dates_240)
+    ranked_brokers = []
+    for b_name, d_map in daily_maps.items():
+        tot_240 = 0
+        has_any_in_240 = False
+        for dt, val in d_map.items():
+            if dt in win_set:
+                tot_240 += int(val)
+                has_any_in_240 = True
+        if has_any_in_240:
+            ranked_brokers.append((b_name, tot_240))
+
+    ranked_brokers.sort(key=lambda item: (abs(item[1]), item[0]), reverse=True)
+    out_list = []
+    for b_nm, tot_v in ranked_brokers:
+        d_map = daily_maps.get(b_nm, {})
+        nets_arr = [int(d_map.get(dt, 0)) for dt in win_dates_240]
+        cum_arr = _build_cum_nets_for_dates(win_dates_240, nets_arr, cum_maps.get(b_nm, {}))
+        out_list.append({
+            "name": b_nm,
+            "total_net": int(tot_v),
+            "dates": list(win_dates_240),
+            "nets": nets_arr,
+            "cum_nets": cum_arr,
+        })
+    return out_list
+
+
 def _attach_gov_8bank_cum_series(storage: StockChipStorage, gov_bundle: dict, end_date_str: str) -> dict:
     """
     【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
@@ -280,8 +322,7 @@ def get_cached_broker_payload(
     【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
     1. 修改目的：
        - 直接共用本地 SQLite `broker_daily_trades` 全歷史明細，同步組裝 `w10`、`w20`、`w60`、`w120`、`w180`、`w240`
-         買超／賣超前 5 名分點之每日買賣超柱狀序列（`nets`）與固定以資料庫首筆有效紀錄日起算的累積買賣超折線（`cum_nets`），
-         確保切換呈現近 10 / 20 / 60 / 120 / 180 / 240 日時，累計庫存折線圖基準日完全不變。
+         買超／賣超前 5 名分點以及 `custom_broker_240d_list`（供分點日況下拉選單選取任一分點顯示近 240 日柱狀圖與長期累積折線）。
     2. 防呆防錯原因：維持大盤無資料日不以他日替補（選項 1）與個股強制重抓逐日增補機制 100% 不變。
     """
     code = str(stock_id).strip().upper()
@@ -374,6 +415,18 @@ def get_cached_broker_payload(
     def attach_focus_series_to_bundle(bundle: dict, target_date_str: str) -> dict:
         focus_day_obj = all_focus_series.get(target_date_str, {})
         t_pos = date_to_idx_map.get(str(target_date_str)[:10])
+
+        # 為「指定分點下拉選單」建立近 240 日所有分點逐日買賣超與固定基準日長期累積折線清單
+        if t_pos is not None and all_broker_daily_maps:
+            w240_start = max(0, t_pos - 240 + 1)
+            win_dts_240 = [str(trade_dates_tuple[k])[:10] for k in range(w240_start, t_pos + 1)]
+            bundle["custom_broker_240d_list"] = _build_custom_broker_240d_list(
+                win_dates_240=win_dts_240,
+                daily_maps=all_broker_daily_maps,
+                cum_maps=all_broker_cum_maps,
+            )
+        else:
+            bundle["custom_broker_240d_list"] = []
 
         for w in BROKER_DAILY_WINDOWS:
             w_key = f"w{w}"
