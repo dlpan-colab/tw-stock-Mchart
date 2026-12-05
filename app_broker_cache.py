@@ -1,7 +1,7 @@
 """
 app_broker_cache.py - 個股分點與大盤八大官股快取組裝模組
-(自 app.py 依邏輯職責拆分，開放歷史關注交易日補抓與顯示近 10/20/60/120/180/240 日個股分點逐日明細，並支援依指定基準日與交易日數逐日增補分點統計與分點日況，以及計算自資料庫首筆起算之固定基準日長期累積買賣超序列與固定鎖定最後交易日之指定分點近240日序列)
-版本: 202612052245
+(自 app.py 依邏輯職責拆分，開放歷史關注交易日補抓與顯示近 10/20/60/120/180/240 日個股分點逐日明細，並支援依指定基準日與交易日數逐日增補分點統計與分點日況，以及計算自資料庫首筆起算之固定基準日長期累積買賣超序列、固定鎖定最後交易日之指定分點近240日序列，並將單一分點逐日明細抓取上限由前 5 名放寬至前 10 名)
+版本: 202612052320
 """
 
 import sqlite3
@@ -21,7 +21,7 @@ from data_fetcher import (
 )
 
 MODULE_NAME = "app_broker_cache"
-MODULE_VERSION = "202612052245"
+MODULE_VERSION = "202612052320"
 
 BROKER_DAILY_WINDOWS = (10, 20, 60, 120, 180, 240)
 
@@ -322,10 +322,9 @@ def get_cached_broker_payload(
     """
     【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
     1. 修改目的：
-       - 直接共用本地 SQLite `broker_daily_trades` 全歷史明細，同步組裝 `w10`、`w20`、`w60`、`w120`、`w180`、`w240`
-         買超／賣超前 5 名分點，並將固定鎖定「最後一個交易日（`latest_trade_date_str`）往回 240 日」之全分點清單
-         直接存放於回傳字典頂層 `custom_broker_240d_list`，滑鼠點選任何關注交易日時清單固定不變。
-    2. 防呆防錯原因：全份快取僅存唯一一份頂層清單，兼顧低記憶體用量與全交易日自由切換查詢體驗。
+       - 將個股強制重抓與一般缺漏即時補抓時抓取單一分點逐日明細的上限，由買超／賣超前 5 名放寬至前 10 名（`head(10)`），
+         並共用本地 SQLite `broker_daily_trades` 全歷史明細組裝 `w10`～`w240` 與頂層固定清單 `custom_broker_240d_list`。
+    2. 防呆防錯原因：同分點透過 `shared_broker_df_cache` 與 `broker_df_cache` 去重，僅抓取一次並存入 SQLite。
     """
     code = str(stock_id).strip().upper()
     is_gov_idx = is_tw_index_with_gov_brokers(code)
@@ -516,7 +515,7 @@ def get_cached_broker_payload(
         }
 
     # 若為「強制重抓模式」且有勾選分點：自 anchor_idx 往前 broker_force_days 個交易日，
-    # 逐日重抓「分點統計（1/10/20日）」＋「前5名買賣超分點逐日明細（分點日況）」
+    # 逐日重抓「分點統計（1/10/20日）」＋「前10名買賣超分點逐日明細（分點日況）」
     if eff_force:
         n_force_days = max(1, int(broker_force_days))
         start_hist_idx = max(0, anchor_idx - n_force_days + 1)
@@ -543,7 +542,7 @@ def get_cached_broker_payload(
                 for side_key, df_side in (("buy", df_b), ("sell", df_s)):
                     if df_side is None or df_side.empty:
                         continue
-                    for rank_idx, (_, row) in enumerate(df_side.head(5).iterrows(), start=1):
+                    for rank_idx, (_, row) in enumerate(df_side.head(10).iterrows(), start=1):
                         b_name = str(row.get("分點名稱", "")).strip()
                         d_url = str(row.get("明細網址", "")).strip()
                         tot_net = int(row.get("買賣超(張)", 0) or 0)
@@ -672,7 +671,7 @@ def get_cached_broker_payload(
         for side_key, df_side in (("buy", df_b), ("sell", df_s)):
             if df_side is None or df_side.empty:
                 continue
-            for rank_idx, (_, row) in enumerate(df_side.head(5).iterrows(), start=1):
+            for rank_idx, (_, row) in enumerate(df_side.head(10).iterrows(), start=1):
                 b_name = str(row.get("分點名稱", "")).strip()
                 d_url = str(row.get("明細網址", "")).strip()
                 tot_net = int(row.get("買賣超(張)", 0) or 0)
