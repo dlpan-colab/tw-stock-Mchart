@@ -1,14 +1,14 @@
 """
 frnt_broker.py - 分點統計排行榜與分點日況（含八大官股8行庫）前端 HTML/JS 渲染模組
-(自 frontend.py 依邏輯職責拆分，並將八大官股分點日況8子圖標題改為藍色字體、字體大小同統計區間天數，以及於分點日況柱狀圖副Y軸疊加固定基準日長期累積買賣超折線圖並支援近 10/20/60/120/180/240 日切換、各分點柱狀圖標籤字體放大1號，以及新增指定分點下拉查詢近240日每日買賣超柱狀圖及累積折線圖並依買超由大到小、再賣超由大到小排序)
-版本: 202612052235
+(自 frontend.py 依邏輯職責拆分，並將八大官股分點日況8子圖標題改為藍色字體、字體大小同統計區間天數，以及於分點日況柱狀圖副Y軸疊加固定基準日長期累積買賣超折線圖並支援近 10/20/60/120/180/240 日切換、各分點柱狀圖標籤字體放大1號，以及新增固定鎖定最後交易日之指定分點下拉查詢近240日每日買賣超柱狀圖及累積折線圖)
+版本: 202612052255
 """
 
 import json
 import pandas as pd
 
 MODULE_NAME = "frnt_broker"
-MODULE_VERSION = "202612052235"
+MODULE_VERSION = "202612052255"
 
 # 【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
 # 1. 修改目的：於 `.touch-plot-box` 與圖表內層 SVG 文字（`svg,svg text`）加入 `-webkit-touch-callout:none!important` 與 `user-select:none!important`，
@@ -189,11 +189,11 @@ def get_broker_daily_tab_html(
     """
     【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
     1. 修改目的：
-       - 將「指定分點查詢（近 240 日）：」下拉選單改為「方式 B」秩序排序：先列買超由大到小（`[買超#1] ... (+XXX張)`），
-         再列賣超由大到小（`[賣超#1] ... (-XXX張)`），最後為買賣超持平（`[持平#1] ... (0張)`）。
-       - 維持選取任一分點於上方獨立繪製該分點近 240 日每日買賣超柱狀圖＋長期累積買賣超折線圖、柱狀圖標籤字體放大 1 號與原有前 5 名圖表不變。
-    2. 防呆防錯原因：以 `lastSelectedCustomBroker` 記憶使用者選定分點名稱，切換統計區間天數或關注交易日時不重置；
-       未選取分點時自動隱藏獨立圖表區塊，不佔用畫面高度。
+       - 讓「指定分點查詢（近 240 日）：」下拉選單與上方獨立圖表固定讀取頂層 `payload.custom_broker_240d_list`
+         （固定鎖定最後一個交易日往回 240 日），滑鼠點選不同關注交易日時清單固定不變、不清空成「尚無分點明細資料」。
+       - 維持方式 B 排序（先列買超由大到小、再列賣超由大到小）、柱狀圖標籤字體放大 1 號與原有前 5 名圖表不變。
+    2. 防呆防錯原因：以 `getFixedCustomBrokerList()` 優先讀取頂層 `payload.custom_broker_240d_list` 並向下相容舊結構，
+       且切換關注交易日時不重置已選分點與近 240 日圖表。
     """
     n_pts = len(df)
     resolved_end = end_idx if end_idx is not None else (initial_end_idx if initial_end_idx is not None else (n_pts - 1))
@@ -245,7 +245,7 @@ def get_broker_daily_tab_html(
     var customBoxEl=document.getElementById('__CID___custom_brk_box'),customSelEl=document.getElementById('__CID___custom_brk_sel');
     var customWrapEl=document.getElementById('__CID___custom_brk_wrap'),customChartEl=document.getElementById('__CID___custom_brk_chart');
     var warnEl=document.getElementById('__CID___b_warn'),barsEl=document.getElementById('__CID___b_bars');
-    var lastRenderedW=0,hasRenderedOnce=false,resizeTimer=null,lastSelectedGovStock='',lastSelectedCustomBroker='';
+    var lastRenderedW=0,hasRenderedOnce=false,resizeTimer=null,lastSelectedGovStock='',lastSelectedCustomBroker='',hasBuiltCustomOptions=false;
     if(isGovIdx){if(cardTitleEl)cardTitleEl.textContent=titlePrefix+'買賣超前50大個股 — 選定個股 8 家官股行庫每日買賣超柱狀圖 ＋ 累積折線（單位：'+unitLbl+'）';
         if(govBoxEl)govBoxEl.style.display='inline-flex';
     }else if(!isIndex){
@@ -282,9 +282,15 @@ def get_broker_daily_tab_html(
         }
         return{yVals:yVals,cumVals:cumVals,latestCum:lastCum};
     }
-    // 【修訂說明 2026-12-05】方式 B 排序：先列買超由大到小（[買超#1] ...），再列賣超由大到小（[賣超#1] ...），最後列持平
-    function rebuildCustomBrokerOptions(dayObj){if(!customSelEl)return '';
-        var list=(dayObj&&Array.isArray(dayObj.custom_broker_240d_list))?dayObj.custom_broker_240d_list:[];
+    // 【修訂說明 2026-12-05】固定讀取最後交易日之近 240 日全分點清單（不隨關注交易日變動而清空）
+    function getFixedCustomBrokerList(){if(payload&&Array.isArray(payload.custom_broker_240d_list)&&payload.custom_broker_240d_list.length>0){return payload.custom_broker_240d_list;}
+        var lastDt=(dates&&dates.length>0)?dates[dates.length-1]:'';
+        var lastObj=(payload&&payload.by_date&&lastDt)?payload.by_date[lastDt]:null;
+        if(lastObj&&Array.isArray(lastObj.custom_broker_240d_list))return lastObj.custom_broker_240d_list;
+        return [];
+    }
+    function rebuildCustomBrokerOptions(){if(!customSelEl)return '';
+        var list=getFixedCustomBrokerList();
         var seen={},buyList=[],sellList=[],flatList=[];
         for(var i=0;i<list.length;i++){var item=list[i];
             if(!item||!item.name)continue;
@@ -322,17 +328,18 @@ def get_broker_daily_tab_html(
             opF.textContent='[持平#'+(fIdx+1)+'] '+fNm+' (0張)';
             customSelEl.appendChild(opF);
         }
+        hasBuiltCustomOptions=true;
         var chosen=(lastSelectedCustomBroker&&seen[lastSelectedCustomBroker])?lastSelectedCustomBroker:'';
         customSelEl.value=chosen;
         lastSelectedCustomBroker=chosen;
         return chosen;
     }
-    function renderCustomBroker240d(dayObj,curW){if(!customWrapEl||!customChartEl)return;
-        var selBrk=rebuildCustomBrokerOptions(dayObj);
+    function renderCustomBroker240d(curW){if(!customWrapEl||!customChartEl)return;
+        var selBrk=hasBuiltCustomOptions?(customSelEl?customSelEl.value:''):rebuildCustomBrokerOptions();
         if(!selBrk){customWrapEl.style.display='none';
             return;
         }
-        var list=(dayObj&&Array.isArray(dayObj.custom_broker_240d_list))?dayObj.custom_broker_240d_list:[];
+        var list=getFixedCustomBrokerList();
         var targetItem=null;
         for(var i=0;i<list.length;i++){if(list[i]&&String(list[i].name||'').trim()===selBrk){targetItem=list[i];break;}
         }
@@ -437,10 +444,22 @@ def get_broker_daily_tab_html(
         lastRenderedW=curW;
         hasRenderedOnce=true;
         if(isIndex){if(warnEl)warnEl.style.display='none';if(customWrapEl)customWrapEl.style.display='none';barsEl.innerHTML='<div style="color:#94a3b8;font-size:12px;padding:8px;">海外市場指數無單一券商分點逐日明細資料。</div>';pushH();return;}
-        if(!dayObj){if(govSelEl)govSelEl.innerHTML='';
-            if(customSelEl)customSelEl.innerHTML='';
-            if(customWrapEl)customWrapEl.style.display='none';
-            if(warnEl){warnEl.textContent='尚無 '+dStr+' 之'+titlePrefix+'逐日明細資料。';warnEl.style.display='block';}
+        if(isGovIdx){if(customWrapEl)customWrapEl.style.display='none';
+            if(!dayObj){if(govSelEl)govSelEl.innerHTML='';
+                if(warnEl){warnEl.textContent='尚無 '+dStr+' 之'+titlePrefix+'逐日明細資料。';warnEl.style.display='block';}
+                barsEl.innerHTML='';pushH();return;
+            }
+            var nWinG=parseInt(win,10)||20,startIdxG=Math.max(0,curIdx-nWinG+1);
+            var axisDatesG=dates.slice(startIdxG,curIdx+1);
+            var stepG=Math.max(1,Math.ceil(axisDatesG.length/5)),tValsG=[],tTextsG=[];
+            for(var tg=0;tg<axisDatesG.length;tg+=stepG){tValsG.push(axisDatesG[tg]);tTextsG.push(axisDatesG[tg].slice(5));}
+            var wObjG=dayObj['w'+win]||{};
+            renderGov8Banks(wObjG,axisDatesG,tValsG,tTextsG,curW);
+            return;
+        }
+        // 個股分點：指定分點查詢固定鎖定最後一個交易日之近 240 日，不隨關注交易日變動而清空
+        renderCustomBroker240d(curW);
+        if(!dayObj){if(warnEl){warnEl.textContent='尚無 '+dStr+' 之'+titlePrefix+'逐日明細資料。';warnEl.style.display='block';}
             barsEl.innerHTML='';pushH();return;
         }
         var nWin=parseInt(win,10)||20,startIdx=Math.max(0,curIdx-nWin+1);
@@ -448,11 +467,6 @@ def get_broker_daily_tab_html(
         var step=Math.max(1,Math.ceil(axisDates.length/5)),tVals=[],tTexts=[];
         for(var t=0;t<axisDates.length;t+=step){tVals.push(axisDates[t]);tTexts.push(axisDates[t].slice(5));}
         var wObj=dayObj['w'+win]||{};
-        if(isGovIdx){if(customWrapEl)customWrapEl.style.display='none';
-            renderGov8Banks(wObj,axisDates,tVals,tTexts,curW);
-            return;
-        }
-        renderCustomBroker240d(dayObj,curW);
         var bSer=wObj.top5_buy_series||[],sSer=wObj.top5_sell_series||[];
         if(!hasValidSeries(bSer)&&!hasValidSeries(sSer)){if(warnEl){warnEl.textContent='尚無 '+dStr+' 近 '+nWin+' 日逐日進出明細（資料庫累積交易日尚不足，可於「⚙️ 參數設定 → 全市場個股分點統計與日況批次維護」增補後檢視）。';warnEl.style.display='block';}
             barsEl.innerHTML='';pushH();return;
@@ -488,7 +502,7 @@ def get_broker_daily_tab_html(
     }
     if(selEl)selEl.addEventListener('change',function(){renderBars(true,true);});
     if(govSelEl)govSelEl.addEventListener('change',function(){lastSelectedGovStock=govSelEl.value||'';renderBars(true,true);});
-    if(customSelEl)customSelEl.addEventListener('change',function(){lastSelectedCustomBroker=customSelEl.value||'';renderCustomBroker240d((payload.by_date&&payload.by_date[dates[curIdx]||''])||null,getVisibleW());setTimeout(pushH,60);});
+    if(customSelEl)customSelEl.addEventListener('change',function(){lastSelectedCustomBroker=customSelEl.value||'';renderCustomBroker240d(getVisibleW());setTimeout(pushH,60);});
     window.addEventListener('message',function(ev){var msg=ev.data||{};if(msg.type==='MCHART_SYNC_FOCUS'&&msg.idx>=0){curIdx=msg.idx;renderBars(false,true);}});
     if(typeof IntersectionObserver!=='undefined'&&rootEl){new IntersectionObserver(function(entries){for(var i=0;i<entries.length;i++){if(entries[i].isIntersecting){var wNow=getVisibleW();if(wNow>0&&(!hasRenderedOnce||Math.abs(wNow-lastRenderedW)>20)){renderBars(true,true);}}}},{threshold:0.05}).observe(rootEl);
     }
