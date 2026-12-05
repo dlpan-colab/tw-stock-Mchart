@@ -1,14 +1,14 @@
 """
 frnt_broker.py - 分點統計排行榜與分點日況（含八大官股8行庫）前端 HTML/JS 渲染模組
-(自 frontend.py 依邏輯職責拆分，並將八大官股分點日況8子圖標題改為藍色字體、字體大小同統計區間天數，以及於分點日況柱狀圖副Y軸疊加固定基準日長期累積買賣超折線圖並支援近 10/20/60/120/180/240 日切換、各分點柱狀圖標籤字體放大1號，以及新增固定鎖定最後交易日之指定分點下拉查詢近240日每日買賣超柱狀圖及累積折線圖)
-版本: 202612052255
+(自 frontend.py 依邏輯職責拆分，並將八大官股分點日況8子圖標題改為藍色字體、字體大小同統計區間天數，以及於分點日況柱狀圖副Y軸疊加固定基準日長期累積買賣超折線圖並支援近 10/20/60/120/180/240 日切換、各分點柱狀圖標籤字體放大1號，以及新增固定鎖定最後交易日之指定分點下拉查詢近240日每日買賣超柱狀圖及累積折線圖，並將區間買超／賣超分點日況圖表放寬至前 10 名)
+版本: 202612052345
 """
 
 import json
 import pandas as pd
 
 MODULE_NAME = "frnt_broker"
-MODULE_VERSION = "202612052255"
+MODULE_VERSION = "202612052345"
 
 # 【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
 # 1. 修改目的：於 `.touch-plot-box` 與圖表內層 SVG 文字（`svg,svg text`）加入 `-webkit-touch-callout:none!important` 與 `user-select:none!important`，
@@ -189,11 +189,10 @@ def get_broker_daily_tab_html(
     """
     【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
     1. 修改目的：
-       - 讓「指定分點查詢（近 240 日）：」下拉選單與上方獨立圖表固定讀取頂層 `payload.custom_broker_240d_list`
-         （固定鎖定最後一個交易日往回 240 日），滑鼠點選不同關注交易日時清單固定不變、不清空成「尚無分點明細資料」。
-       - 維持方式 B 排序（先列買超由大到小、再列賣超由大到小）、柱狀圖標籤字體放大 1 號與原有前 5 名圖表不變。
-    2. 防呆防錯原因：以 `getFixedCustomBrokerList()` 優先讀取頂層 `payload.custom_broker_240d_list` 並向下相容舊結構，
-       且切換關注交易日時不重置已選分點與近 240 日圖表。
+       - 將區間買超／賣超分點逐日進出日況圖表標題與渲染數量由前 5 名更新為「前 10 名」（最多繪製買超前 10 名＋賣超前 10 名）。
+       - 維持「指定分點查詢（近 240 日）：」下拉選單與上方獨立圖表固定讀取頂層 `payload.custom_broker_240d_list`，
+         滑鼠點選不同關注交易日時清單固定不變。
+    2. 防呆防錯原因：`bSer`、`sSer` 加上 `.slice(0, 10)` 安全上限保護，維持既有累積庫存藍線與高度自適應機制。
     """
     n_pts = len(df)
     resolved_end = end_idx if end_idx is not None else (initial_end_idx if initial_end_idx is not None else (n_pts - 1))
@@ -209,7 +208,7 @@ def get_broker_daily_tab_html(
     <div class="frame-root" id="__CID___broker_daily_root">
         <div id="__CID___d_hdr" class="pane-info-bar" style="margin-bottom:6px;"></div>
         <div class="b-card">
-            <div class="b-title" id="__CID___d_card_title">區間買賣超統計各前 5 名分點 — 每日買賣超柱狀圖 ＋ 長期累積買賣超折線（庫存折線固定自資料庫首筆起算）</div>
+            <div class="b-title" id="__CID___d_card_title">區間買賣超統計各前 10 名分點 — 每日買賣超柱狀圖 ＋ 長期累積買賣超折線（庫存折線固定自資料庫首筆起算）</div>
             <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
                 <label for="__CID___b_sel" style="font-size:12.5px;font-weight:bold;color:#334155;">統計區間天數：</label>
                 <select id="__CID___b_sel" style="padding:4px 8px;font-size:13px;border-radius:4px;border:1px solid #94a3b8;font-weight:bold;">
@@ -467,14 +466,14 @@ def get_broker_daily_tab_html(
         var step=Math.max(1,Math.ceil(axisDates.length/5)),tVals=[],tTexts=[];
         for(var t=0;t<axisDates.length;t+=step){tVals.push(axisDates[t]);tTexts.push(axisDates[t].slice(5));}
         var wObj=dayObj['w'+win]||{};
-        var bSer=wObj.top5_buy_series||[],sSer=wObj.top5_sell_series||[];
+        var bSer=(wObj.top5_buy_series||[]).slice(0,10),sSer=(wObj.top5_sell_series||[]).slice(0,10);
         if(!hasValidSeries(bSer)&&!hasValidSeries(sSer)){if(warnEl){warnEl.textContent='尚無 '+dStr+' 近 '+nWin+' 日逐日進出明細（資料庫累積交易日尚不足，可於「⚙️ 參數設定 → 全市場個股分點統計與日況批次維護」增補後檢視）。';warnEl.style.display='block';}
             barsEl.innerHTML='';pushH();return;
         }
         if(warnEl)warnEl.style.display='none';
-        var html='<div class="b-grid"><div><div style="font-size:12px;font-weight:bold;color:#eb4d4b;margin-bottom:4px;">🔴 區間買超前 5 名逐日進出（柱狀:單日｜藍線:累積庫存）</div>';
+        var html='<div class="b-grid"><div><div style="font-size:12px;font-weight:bold;color:#eb4d4b;margin-bottom:4px;">🔴 區間買超前 10 名逐日進出（柱狀:單日｜藍線:累積庫存）</div>';
         for(var i=0;i<bSer.length;i++)html+='<div id="__CID___bb_'+i+'" class="b-bar"></div>';
-        html+='</div><div><div style="font-size:12px;font-weight:bold;color:#16a085;margin-bottom:4px;">🟢 區間賣超前 5 名逐日進出（柱狀:單日｜藍線:累積庫存）</div>';
+        html+='</div><div><div style="font-size:12px;font-weight:bold;color:#16a085;margin-bottom:4px;">🟢 區間賣超前 10 名逐日進出（柱狀:單日｜藍線:累積庫存）</div>';
         for(var j=0;j<sSer.length;j++)html+='<div id="__CID___sb_'+j+'" class="b-bar"></div>';
         html+='</div></div>';barsEl.innerHTML=html;
         function drawMini(divId,item,rank,isBuySide){var el=document.getElementById(divId);if(!el||typeof Plotly==='undefined')return;
