@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif; }
+  .frame-root { width: 100%; box-sizing: border-box; }
+  .pane-info-bar {
+    font-size: 12px; color: #1e293b; background: #f8fafc; border: 1px solid #e2e8f0;
+    border-radius: 5px; padding: 4px 8px; line-height: 1.45; white-space: normal; word-break: break-word;
+  }
+  .tag-lbl { color: #334155; margin-right: 3px; }
+  .val-up { color: #dc2626; font-weight: 700; }
+  .val-dn { color: #16a34a; font-weight: 700; }
+  .touch-plot-box {
+    position: relative; width: 100%; touch-action: pan-y; user-select: none; -webkit-user-select: none;
+  }
+  .sync-crosshair-line {
+    position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(15, 23, 42, 0.45);
+    pointer-events: none; display: none; z-index: 20;
+  }
+  .sync-price-line {
+    position: absolute; left: 0; right: 0; height: 1px; background: rgba(15, 23, 42, 0.35);
+    pointer-events: none; display: none; z-index: 20;
+  }
+  .touch-plot-box .infolayer, .touch-plot-box .annotation-text-g, .touch-plot-box g.annotation { pointer-events: none !important; }
+  .tl-toolbar { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; vertical-align: middle; }
+  .tl-btn {
+    font-size: 11.5px; padding: 1px 7px; border-radius: 4px; border: 1px solid #94a3b8;
+    background: #fff; color: #1e293b; cursor: pointer; font-weight: 600; line-height: 1.35;
+  }
+  .tl-btn.active { background: #0f172a; color: #fff; border-color: #0f172a; }
+  .tl-hint { font-size: 11px; color: #0f172a; font-weight: bold; }
+  .tl-sync-badge { font-size: 10.5px; color: #2563eb; font-weight: 600; }
+  .tl-modal-mask {
+    position: absolute; inset: 0; background: rgba(15, 23, 42, 0.35);
+    display: none; align-items: center; justify-content: center; z-index: 2000;
+  }
+  .tl-modal-box {
+    background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px 16px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22); max-width: 290px; width: 86%; text-align: center;
+  }
+  .tl-modal-title { font-size: 13.5px; font-weight: bold; color: #0f172a; margin-bottom: 6px; }
+  .tl-modal-desc { font-size: 12px; color: #475569; margin-bottom: 12px; line-height: 1.45; }
+  .tl-modal-btns { display: flex; justify-content: center; gap: 10px; }
+  .tl-btn-del {
+    background: #dc2626; color: #fff; border: none; border-radius: 5px;
+    padding: 5px 14px; font-size: 12.5px; font-weight: bold; cursor: pointer;
+  }
+  .tl-btn-cancel {
+    background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; border-radius: 5px;
+    padding: 5px 14px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  }
+</style>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+</head>
+<body>
+<div class="frame-root" id="mc_root">
+  <div id="mc_info1" class="pane-info-bar" style="margin-bottom:2px;">正在載入...</div>
+  <div id="mc_top" class="touch-plot-box" style="height:296px;">
+    <div id="mc_line_x" class="sync-crosshair-line"></div>
+    <div id="mc_line_y" class="sync-price-line"></div>
+    <div id="mc_tl_modal" class="tl-modal-mask">
+      <div class="tl-modal-box">
+        <div class="tl-modal-title">刪除趨勢線確認</div>
+        <div id="mc_tl_modal_desc" class="tl-modal-desc">確定要刪除此條趨勢線嗎？</div>
+        <div class="tl-modal-btns">
+          <button type="button" id="mc_tl_confirm_del" class="tl-btn-del">確定刪除</button>
+          <button type="button" id="mc_tl_cancel_del" class="tl-btn-cancel">取消</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function() {
+  var PLOTLY_LOCKED_CFG = {
+    displayModeBar: false,
+    responsive: true,
+    scrollZoom: false,
+    doubleClick: false
+  };
+
+  function fmtNum(v, d) {
+    if (v === null || v === undefined || isNaN(Number(v))) return "-";
+    var dec = (d === undefined) ? 2 : d;
+    return Number(v).toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec });
+  }
+
+  function bindNoLongPress(el) {
+    if (!el) return;
+    el.addEventListener("selectstart", function(e) { e.preventDefault(); });
+  }
+
+  function broadcastToSiblings(msg) {
+    try {
+      if (window.parent && window.parent.frames) {
+        for (var i = 0; i < window.parent.frames.length; i++) {
+          var f = window.parent.frames[i];
+          if (f !== window) {
+            try { f.postMessage(msg, "*"); } catch (e) {}
+          }
+        }
+      }
+    } catch (e) {}
+  }
+
+  function blurParentInputs() {
+    try {
+      if (window.parent && window.parent.document) {
+        var ae = window.parent.document.activeElement;
+        if (ae && ae !== window.parent.document.body && typeof ae.blur === "function") {
+          var tag = (ae.tagName || "").toUpperCase();
+          if (tag === "INPUT" || tag === "TEXTAREA" || ae.isContentEditable) ae.blur();
+        }
+      }
+    } catch (e) {}
+  }
+  function scheduleBlurParentInputs() {
+    blurParentInputs();
+    setTimeout(blurParentInputs, 20);
+    setTimeout(blurParentInputs, 90);
+  }
+
+  var rootEl = document.getElementById("mc_root");
+  var elTop = document.getElementById("mc_top");
+  var info1 = document.getElementById("mc_info1");
+  var lineX = document.getElementById("mc_line_x");
+  var lineY = document.getElementById("mc_line_y");
+  var modalEl = document.getElementById("mc_tl_modal");
+  var modalDescEl = document.getElementById("mc_tl_modal_desc");
+  var btnConfirmDel = document.getElementById("mc_tl_confirm_del");
+  var btnCancelDel = document.getElementById("mc_tl_cancel_del");
+  bindNoLongPress(elTop);
+
+  var lastFrameH = 0;
+  function sendSetFrameHeight() {
+    if (!rootEl) return;
+    var h = Math.ceil(rootEl.scrollHeight) + 8;
+    if (h > 50 && h !== lastFrameH) {
+      lastFrameH = h;
+      window.parent.postMessage({
+        isStreamlitMessage: true,
+        type: "streamlit:setFrameHeight",
+        height: h
+      }, "*");
+    }
+  }
+
+  function sendComponentValue(valObj) {
+    window.parent.postMessage({
+      isStreamlitMessage: true,
+      type: "streamlit:setComponentValue",
+      value: valObj
+    }, "*");
+  }
+
+  // 全域狀態（隨 streamlit:render 更新）
+  var state = {
+    renderKey: "",
+    pureTicker: "",
+    dates: [],
+    opens: [],
+    highs: [],
+    lows: [],
+    closes: [],
+    vols: [],
+    ma5s: [],
+    ma20s: [],
+    ma60s: [],
+    turnovers: [],
+    weatherEnabled: false,
+    weatherItems: [],
+    baseAnns: [],
+    baseShapes: [],
+    totalPoints: 0,
+    currentR0: 0,
+    currentR1: 20,
+    isUpdating: false,
+    trendLines: [],
+    drawMode: false,
+    pendingPt: null,
+    selectedLineId: null,
+    lastFocusIdx: 0,
+    syncStatusTxt: "",
+    eventsBound: false
+  };
+
+  function getLocalState(ticker) {
+    var key = "mchart_tlines_v3_" + ticker;
+    var legacyKey = "mchart_tlines_v2_" + ticker;
+    try {
+      var raw = window.localStorage.getItem(key);
+      if (raw) {
+        var obj = JSON.parse(raw);
+        if (obj && Array.isArray(obj.lines)) {
+          return { lines: obj.lines, dirty: Boolean(obj.dirty), updatedAt: Number(obj.updatedAt || 0) };
+        }
+      }
+      var legRaw = window.localStorage.getItem(legacyKey);
+      if (legRaw) {
+        var legArr = JSON.parse(legRaw);
+        if (Array.isArray(legArr) && legArr.length > 0) {
+          return { lines: legArr, dirty: true, updatedAt: Date.now() };
+        }
+      }
+    } catch (e) {}
+    return { lines: [], dirty: false, updatedAt: 0 };
+  }
+
+  function setLocalState(ticker, lines, dirty, updatedAt) {
+    var key = "mchart_tlines_v3_" + ticker;
+    try {
+      window.localStorage.setItem(key, JSON.stringify({
+        lines: lines || [],
+        dirty: Boolean(dirty),
+        updatedAt: Number(updatedAt || Date.now())
+      }));
+    } catch (e) {}
+  }
+
+  function saveAndSyncTrendLines() {
+    var nowTs = Date.now();
+    setLocalState(state.pureTicker, state.trendLines, true, nowTs);
+    sendComponentValue({
+      code: state.pureTicker,
+      lines: state.trendLines,
+      ts: nowTs
+    });
+    state.syncStatusTxt = "☁️ 已同步雲端";
+    renderInfo(state.lastFocusIdx);
+    setTimeout(function() {
+      state.syncStatusTxt = "";
+      renderInfo(state.lastFocusIdx);
+    }, 2600);
+  }
+
+  function resolveWeatherRowIcons(it) {
+    if (!it) return { t: "", r: "" };
+    var t = (it.temp_icon !== undefined && it.temp_icon !== null) ? String(it.temp_icon) : "";
+    var r = (it.rain_icon !== undefined && it.rain_icon !== null) ? String(it.rain_icon) : "";
+    if (!t && !r && it.icon) {
+      var raw = String(it.icon);
+      if (raw.indexOf("❄️") >= 0) t = "❄️"; else if (raw.indexOf("☀️") >= 0) t = "☀️";
+      if (raw.indexOf("🌧️") >= 0 || raw.indexOf("🌧") >= 0) r = "🌧️"; else if (raw.indexOf("🌤️") >= 0 || raw.indexOf("🌤") >= 0) r = "🌤️";
+    }
+    return { t: t, r: r };
+  }
+
+  function buildTopAnnotations(r0, r1) {
+    var anns = state.baseAnns.slice();
+    if (state.weatherEnabled) {
+      anns.push({
+        x: 0.0, y: -0.278, xref: "paper", yref: "paper", xanchor: "left", yanchor: "middle",
+        text: "<b>台北氣候變化（上列：❄️變冷/☀️回暖 ｜ 下列：🌧️下雨/🌤️雨停）</b>",
+        font: { size: 10.5, color: "#0f172a" }, bgcolor: "rgba(255,255,255,0.92)", borderpad: 1, showarrow: false
+      });
+      if (state.weatherItems.length > 0) {
+        var s = Math.max(0, Math.ceil(r0)), e = Math.min(state.totalPoints - 1, Math.floor(r1));
+        var span = Math.max(1, e - s + 1);
+        var step = span > 90 ? Math.ceil(span / 90) : 1;
+        for (var i = s; i <= e; i += step) {
+          var it = (i < state.weatherItems.length) ? state.weatherItems[i] : null;
+          var pair = resolveWeatherRowIcons(it);
+          if (pair.t) {
+            anns.push({
+              x: state.dates[i], y: -0.128, xref: "x", yref: "paper", xanchor: "center", yanchor: "middle",
+              text: pair.t, font: { size: 12, color: "#0f172a" }, showarrow: false
+            });
+          }
+          if (pair.r) {
+            anns.push({
+              x: state.dates[i], y: -0.195, xref: "x", yref: "paper", xanchor: "center", yanchor: "middle",
+              text: pair.r, font: { size: 12, color: "#0f172a" }, showarrow: false
+            });
+          }
+        }
+      }
+    }
+    return anns;
+  }
+
+  function calcBounds(r0, r1) {
+    var s = Math.max(0, Math.floor(r0)), e = Math.min(state.totalPoints - 1, Math.ceil(r1));
+    var pMin = Infinity, pMax = -Infinity, vMax = 0;
+    for (var i = s; i <= e; i++) {
+      var h = Number(state.highs[i]), l = Number(state.lows[i]);
+      if (!isNaN(h) && h > 0) pMax = Math.max(pMax, h);
+      if (!isNaN(l) && l > 0) pMin = Math.min(pMin, l);
+      [state.ma5s[i], state.ma20s[i], state.ma60s[i]].forEach(function(m) {
+        var v = Number(m);
+        if (!isNaN(v) && v > 0) { pMax = Math.max(pMax, v); pMin = Math.min(pMin, v); }
+      });
+      var vol = Number(state.vols[i]);
+      if (!isNaN(vol) && vol > 0) vMax = Math.max(vMax, vol);
+    }
+    if (pMin === Infinity) { pMin = 0; pMax = 100; }
+    var pad = (pMax > pMin) ? (pMax - pMin) * 0.10 : 2.0;
+    var vTop = vMax > 0 ? vMax * 1.25 : 1000;
+    var vBot = vMax > 0 ? -vMax * 0.06 : -50;
+    return { p: [pMin - pad, pMax + pad], v: [vBot, vTop] };
+  }
+
+  function computeClippedLineSegment(tl, r0, r1, yMin, yMax) {
+    var x1 = Number(tl.idx1), y1 = Number(tl.y1), x2 = Number(tl.idx2), y2 = Number(tl.y2);
+    if (isNaN(x1) || isNaN(x2) || x1 === x2) return null;
+    var m = (y2 - y1) / (x2 - x1);
+    var pts = [];
+    function addUnique(px, py) {
+      for (var k = 0; k < pts.length; k++) {
+        if (Math.abs(pts[k].x - px) < 1e-6 && Math.abs(pts[k].y - py) < 1e-6) return;
+      }
+      pts.push({ x: px, y: py });
+    }
+    var yr0 = y1 + m * (r0 - x1);
+    if (yr0 >= yMin - 1e-9 && yr0 <= yMax + 1e-9) addUnique(r0, Math.max(yMin, Math.min(yMax, yr0)));
+    var yr1 = y1 + m * (r1 - x1);
+    if (yr1 >= yMin - 1e-9 && yr1 <= yMax + 1e-9) addUnique(r1, Math.max(yMin, Math.min(yMax, yr1)));
+    if (Math.abs(m) > 1e-12) {
+      var xAtYMin = x1 + (yMin - y1) / m;
+      if (xAtYMin >= r0 - 1e-9 && xAtYMin <= r1 + 1e-9) addUnique(Math.max(r0, Math.min(r1, xAtYMin)), yMin);
+      var xAtYMax = x1 + (yMax - y1) / m;
+      if (xAtYMax >= r0 - 1e-9 && xAtYMax <= r1 + 1e-9) addUnique(Math.max(r0, Math.min(r1, xAtYMax)), yMax);
+    }
+    if (pts.length < 2) return null;
+    pts.sort(function(a, b) { return a.x - b.x; });
+    return { pA: pts[0], pB: pts[pts.length - 1] };
+  }
+
+  function buildAllShapes(r0, r1, pRange) {
+    var shapes = state.baseShapes.slice();
+    var yMin = Number(pRange[0]), yMax = Number(pRange[1]);
+    for (var i = 0; i < state.trendLines.length; i++) {
+      var tl = state.trendLines[i];
+      var seg = computeClippedLineSegment(tl, r0, r1, yMin, yMax);
+      if (!seg) continue;
+      var isSel = (state.selectedLineId && tl.id === state.selectedLineId);
+      var lineCol = isSel ? "#f59e0b" : "#0f172a";
+      shapes.push({
+        type: "line", xref: "x", yref: "y", x0: seg.pA.x, y0: seg.pA.y, x1: seg.pB.x, y1: seg.pB.y,
+        line: { color: lineCol, width: isSel ? 3.2 : 2.0, dash: "solid" }
+      });
+      var spanX = Math.max(0.18, (r1 - r0) * 0.008);
+      var spanY = Math.max(0.05, (yMax - yMin) * 0.015);
+      [{ ix: tl.idx1, iy: tl.y1 }, { ix: tl.idx2, iy: tl.y2 }].forEach(function(pt) {
+        if (pt.ix >= r0 && pt.ix <= r1) {
+          shapes.push({
+            type: "circle", xref: "x", yref: "y",
+            x0: pt.ix - spanX, x1: pt.ix + spanX, y0: pt.iy - spanY, y1: pt.iy + spanY,
+            fillcolor: lineCol, line: { color: "#ffffff", width: 1 }
+          });
+        }
+      });
+    }
+    if (state.pendingPt && state.pendingPt.idx >= r0 && state.pendingPt.idx <= r1) {
+      var spanX2 = Math.max(0.22, (r1 - r0) * 0.01);
+      var spanY2 = Math.max(0.06, (yMax - yMin) * 0.018);
+      shapes.push({
+        type: "circle", xref: "x", yref: "y",
+        x0: state.pendingPt.idx - spanX2, x1: state.pendingPt.idx + spanX2,
+        y0: state.pendingPt.y - spanY2, y1: state.pendingPt.y + spanY2,
+        fillcolor: "#0f172a", line: { color: "#f59e0b", width: 1.8 }
+      });
+    }
+    return shapes;
+  }
+
+  function refreshTopShapes() {
+    if (!elTop || !elTop._fullLayout) return;
+    var vb = calcBounds(state.currentR0, state.currentR1);
+    Plotly.relayout(elTop, { shapes: buildAllShapes(state.currentR0, state.currentR1, vb.p) });
+  }
+
+  function pointToSegmentDistPx(px, py, ax, ay, bx, by) {
+    var dx = bx - ax, dy = by - ay;
+    var lenSq = dx * dx + dy * dy;
+    var t = lenSq > 0 ? (((px - ax) * dx + (py - ay) * dy) / lenSq) : 0;
+    t = Math.max(0, Math.min(1, t));
+    var projX = ax + t * dx, projY = ay + t * dy;
+    return Math.hypot(px - projX, py - projY);
+  }
+
+  function findHitTrendLine(relX, relY) {
+    if (!elTop || !elTop._fullLayout || state.trendLines.length === 0) return null;
+    var xa = elTop._fullLayout.xaxis, ya = elTop._fullLayout.yaxis;
+    if (!xa || !ya || typeof xa.c2p !== "function" || typeof ya.c2p !== "function") return null;
+    var pL = xa._offset ?? 44, pT = ya._offset ?? 28;
+    var vb = calcBounds(state.currentR0, state.currentR1);
+    var bestLine = null, bestDist = 11;
+    for (var i = 0; i < state.trendLines.length; i++) {
+      var tl = state.trendLines[i];
+      var seg = computeClippedLineSegment(tl, state.currentR0, state.currentR1, vb.p[0], vb.p[1]);
+      if (!seg) continue;
+      var ax = xa.c2p(seg.pA.x) + pL, ay = ya.c2p(seg.pA.y) + pT;
+      var bx = xa.c2p(seg.pB.x) + pL, by = ya.c2p(seg.pB.y) + pT;
+      var dist = pointToSegmentDistPx(relX, relY, ax, ay, bx, by);
+      if (dist <= bestDist) { bestDist = dist; bestLine = tl; }
+    }
+    return bestLine;
+  }
+
+  function openDeleteModal(tl) {
+    if (!tl || !modalEl) return;
+    state.selectedLineId = tl.id;
+    refreshTopShapes();
+    var kindTxt = (tl.kind === "high") ? "最高點" : "最低點";
+    if (modalDescEl) {
+      modalDescEl.innerHTML = "確定要刪除「<b>" + tl.d1 + "</b> (" + fmtNum(tl.y1) + ") 至 <b>" + tl.d2 + "</b> (" + fmtNum(tl.y2) + ")」之" + kindTxt + "趨勢線嗎？";
+    }
+    modalEl.style.display = "flex";
+  }
+
+  function closeDeleteModal() {
+    state.selectedLineId = null;
+    if (modalEl) modalEl.style.display = "none";
+    refreshTopShapes();
+  }
+
+  if (btnConfirmDel) {
+    btnConfirmDel.addEventListener("click", function(ev) {
+      ev.stopPropagation();
+      if (state.selectedLineId) {
+        state.trendLines = state.trendLines.filter(function(item) { return item.id !== state.selectedLineId; });
+        saveAndSyncTrendLines();
+      }
+      closeDeleteModal();
+    });
+  }
+  if (btnCancelDel) {
+    btnCancelDel.addEventListener("click", function(ev) {
+      ev.stopPropagation();
+      closeDeleteModal();
+    });
+  }
+
+  var downClientX = 0, downClientY = 0, lastTouchTime = 0, lastTapHandledAt = 0;
+
+  function handleChartTap(clientX, clientY) {
+    if (!elTop || !elTop._fullLayout) return;
+    var nowTs = Date.now();
+    if (nowTs - lastTapHandledAt < 160) return;
+    lastTapHandledAt = nowTs;
+    var rect = elTop.getBoundingClientRect();
+    var relX = clientX - rect.left, relY = clientY - rect.top;
+    var xa = elTop._fullLayout.xaxis, ya = elTop._fullLayout.yaxis;
+    if (!xa || !ya || typeof xa.p2c !== "function" || typeof ya.p2c !== "function") return;
+    var pL = xa._offset ?? 44, pLen = xa._length ?? (rect.width - pL - 4);
+    var pT = ya._offset ?? 28, pH = ya._length ?? (rect.height - pT - 28);
+    if (relX < pL || relX > pL + pLen || relY < pT || relY > pT + pH) return;
+
+    if (state.drawMode) {
+      var idx = Math.round(xa.p2c(relX - pL));
+      if (idx < 0 || idx >= state.totalPoints) return;
+      var clickPrice = ya.p2c(relY - pT);
+      var hi = Number(state.highs[idx]), lo = Number(state.lows[idx]);
+      if (isNaN(hi) || isNaN(lo)) return;
+      var chooseHigh = Math.abs(clickPrice - hi) <= Math.abs(clickPrice - lo);
+      var snapY = chooseHigh ? hi : lo;
+      var snapKind = chooseHigh ? "high" : "low";
+      if (!state.pendingPt || state.pendingPt.idx === idx) {
+        state.pendingPt = { idx: idx, y: snapY, kind: snapKind, date: state.dates[idx] };
+        refreshTopShapes();
+        renderInfo(state.lastFocusIdx);
+        return;
+      }
+      var newLine = {
+        id: "tl_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
+        idx1: state.pendingPt.idx, y1: state.pendingPt.y, d1: state.pendingPt.date,
+        idx2: idx, y2: snapY, d2: state.dates[idx],
+        kind: snapKind
+      };
+      state.trendLines.push(newLine);
+      state.pendingPt = null;
+      state.drawMode = false;
+      refreshTopShapes();
+      saveAndSyncTrendLines();
+      return;
+    }
+
+    var hitLine = findHitTrendLine(relX, relY);
+    if (hitLine) openDeleteModal(hitLine);
+  }
+
+  function renderInfo(idx) {
+    if (idx < 0 || idx >= state.totalPoints) return;
+    state.lastFocusIdx = idx;
+    var d = state.dates[idx], c = state.closes[idx], o = state.opens[idx], h = state.highs[idx], l = state.lows[idx];
+    var prev = idx > 0 ? state.closes[idx - 1] : o;
+    var diff = c - prev, pct = prev ? (diff / prev * 100) : 0;
+    var cls = diff > 0 ? "val-up" : (diff < 0 ? "val-dn" : "");
+    var wHtml = "";
+    if (state.weatherEnabled && idx < state.weatherItems.length) {
+      var wi = state.weatherItems[idx];
+      if (wi && wi.t_mean !== null && wi.t_mean !== undefined) {
+        var rainTxt = (wi.rain !== null && wi.rain !== undefined && Number(wi.rain) > 0) ? (" 雨:" + Number(wi.rain).toFixed(1) + "mm") : "";
+        wHtml = ' ｜ <span class="tag-lbl"><b>氣候(台北):</b></span><span style="color:#0f172a;font-weight:600;">' + Number(wi.t_mean).toFixed(1) + "°C " + wi.status_text + rainTxt + "</span>";
+      } else {
+        wHtml = ' ｜ <span class="tag-lbl"><b>氣候(台北):</b></span><span style="color:#64748b;">無資料</span>';
+      }
+    }
+    var maHtml = '<span style="color:#2563eb;font-weight:bold;">MA5:' + fmtNum(state.ma5s[idx]) + '</span> <span style="color:#ca8a04;font-weight:bold;">MA20:' + fmtNum(state.ma20s[idx]) + '</span> <span style="color:#9b59b6;font-weight:bold;">MA60:' + fmtNum(state.ma60s[idx]) + "</span>";
+    var hintTxt = "";
+    if (state.drawMode) {
+      hintTxt = state.pendingPt
+        ? (' <span class="tl-hint">已選第1點(' + state.pendingPt.date + " " + (state.pendingPt.kind === "high" ? "高" : "低") + fmtNum(state.pendingPt.y) + ")，請左右鍵點第2日高/低點</span>")
+        : ' <span class="tl-hint">請左右鍵點選第1日高/低點</span>';
+    } else if (state.syncStatusTxt) {
+      hintTxt = ' <span class="tl-sync-badge">' + state.syncStatusTxt + "</span>";
+    }
+    var toolHtml = '<span class="tl-toolbar"><button type="button" id="mc_btn_tl" class="tl-btn' + (state.drawMode ? " active" : "") + '">' + (state.drawMode ? "✖ 取消畫線" : "📐 畫趨勢線") + "</button>" + hintTxt + "</span>";
+    info1.innerHTML = '<span class="tag-lbl"><b>' + d + '</b></span>開:<span class="' + (o > prev ? "val-up" : (o < prev ? "val-dn" : "")) + '">' + fmtNum(o) + '</span> 高:<span class="' + (h > prev ? "val-up" : (h < prev ? "val-dn" : "")) + '">' + fmtNum(h) + '</span> 低:<span class="' + (l > prev ? "val-up" : (l < prev ? "val-dn" : "")) + '">' + fmtNum(l) + '</span> 收:<span class="' + cls + '">' + fmtNum(c) + " (" + (diff > 0 ? "+" : "") + fmtNum(diff) + ", " + (pct > 0 ? "+" : "") + fmtNum(pct) + "%)</span> 量:" + fmtNum(state.vols[idx], 0) + '張 <span class="tag-lbl"><b>換手:' + fmtNum(state.turnovers[idx]) + "%</b></span> " + maHtml + wHtml + toolHtml;
+    var btnTl = document.getElementById("mc_btn_tl");
+    if (btnTl) {
+      btnTl.onclick = function(ev) {
+        ev.stopPropagation();
+        state.drawMode = !state.drawMode;
+        state.pendingPt = null;
+        refreshTopShapes();
+        renderInfo(state.lastFocusIdx);
+      };
+    }
+    sendSetFrameHeight();
+  }
+
+  function bindChartInteractionEventsOnce() {
+    if (state.eventsBound) return;
+    state.eventsBound = true;
+
+    elTop.on("plotly_relayout", function(ed) {
+      if (state.isUpdating) return;
+      var r0 = ed["xaxis.range[0]"] ?? ed["xaxis2.range[0]"] ?? (ed["xaxis.range"] ? ed["xaxis.range"][0] : null);
+      var r1 = ed["xaxis.range[1]"] ?? ed["xaxis2.range[1]"] ?? (ed["xaxis.range"] ? ed["xaxis.range"][1] : null);
+      if (r0 === null || r1 === null || (Math.abs(r0 - state.currentR0) < 0.001 && Math.abs(r1 - state.currentR1) < 0.001)) return;
+      state.isUpdating = true;
+      var span = r1 - r0, maxB = (state.totalPoints - 1) + 0.5;
+      if (r1 > maxB) { r1 = maxB; r0 = r1 - span; }
+      state.currentR0 = r0; state.currentR1 = r1;
+      var vb = calcBounds(r0, r1);
+      broadcastToSiblings({ type: "MCHART_SYNC_XRANGE", r0: r0, r1: r1 });
+      var relUpd = { "xaxis.range": [r0, r1], "xaxis2.range": [r0, r1], "yaxis.range": vb.p, "yaxis2.range": vb.v, "shapes": buildAllShapes(r0, r1, vb.p) };
+      if (state.weatherEnabled) relUpd["annotations"] = buildTopAnnotations(r0, r1);
+      Plotly.relayout(elTop, relUpd).finally(function() { setTimeout(function() { state.isUpdating = false; }, 8); });
+    });
+
+    window.addEventListener("message", function(ev) {
+      var msg = ev.data || {};
+      if (msg.type === "MCHART_SYNC_XRANGE" && !state.isUpdating) {
+        state.isUpdating = true;
+        state.currentR0 = msg.r0; state.currentR1 = msg.r1;
+        var vb = calcBounds(state.currentR0, state.currentR1);
+        var relUpd = { "xaxis.range": [state.currentR0, state.currentR1], "xaxis2.range": [state.currentR0, state.currentR1], "yaxis.range": vb.p, "yaxis2.range": vb.v, "shapes": buildAllShapes(state.currentR0, state.currentR1, vb.p) };
+        if (state.weatherEnabled) relUpd["annotations"] = buildTopAnnotations(state.currentR0, state.currentR1);
+        Plotly.relayout(elTop, relUpd).finally(function() { setTimeout(function() { state.isUpdating = false; }, 8); });
+      } else if (msg.type === "MCHART_SYNC_FOCUS" && msg.idx >= 0) {
+        renderInfo(msg.idx);
+      }
+    });
+
+    function onMove(e) {
+      if (e && e.type === "touchstart") {
+        scheduleBlurParentInputs();
+        if (e.touches && e.touches.length > 0) { downClientX = e.touches[0].clientX; downClientY = e.touches[0].clientY; }
+      }
+      var cx = (e.touches && e.touches.length > 0) ? e.touches[0].clientX : e.clientX;
+      if (cx === undefined) return;
+      var rect = elTop.getBoundingClientRect(), relX = cx - rect.left;
+      var xa = elTop._fullLayout ? elTop._fullLayout.xaxis : null;
+      var ya = elTop._fullLayout ? elTop._fullLayout.yaxis : null;
+      if (!xa || typeof xa.p2c !== "function") return;
+      var pL = xa._offset ?? 44, pLen = xa._length ?? (rect.width - pL - 4);
+      if (relX < pL || relX > pL + pLen) return;
+      var idx = Math.round(xa.p2c(relX - pL));
+      if (idx >= 0 && idx < state.totalPoints) {
+        renderInfo(idx);
+        lineX.style.left = (xa.c2p(idx) + pL) + "px";
+        lineX.style.display = "block";
+        if (ya && typeof ya.c2p === "function" && state.closes[idx] != null) {
+          lineY.style.top = (ya.c2p(state.closes[idx]) + (ya._offset || 0)) + "px";
+          lineY.style.display = "block";
+        }
+        broadcastToSiblings({ type: "MCHART_SYNC_FOCUS", idx: idx, showLine: true });
+      }
+    }
+    function onMouseDown(e) { downClientX = e.clientX; downClientY = e.clientY; }
+    function onContextMenu(e) {
+      if (modalEl && modalEl.style.display === "flex") return;
+      e.preventDefault();
+      handleChartTap(e.clientX, e.clientY);
+    }
+    function onRelease(e) {
+      scheduleBlurParentInputs();
+      if (!e) return;
+      if (modalEl && modalEl.style.display === "flex") return;
+      if (e.type === "touchend") {
+        lastTouchTime = Date.now();
+        var ct = (e.changedTouches && e.changedTouches.length > 0) ? e.changedTouches[0] : null;
+        if (ct && Math.hypot(ct.clientX - downClientX, ct.clientY - downClientY) <= 7) handleChartTap(ct.clientX, ct.clientY);
+      } else if (e.type === "mouseup") {
+        if (Date.now() - lastTouchTime < 450) return;
+        if (Math.hypot(e.clientX - downClientX, e.clientY - downClientY) <= 7) handleChartTap(e.clientX, e.clientY);
+      }
+    }
+    function onLeave() {
+      lineX.style.display = "none";
+      lineY.style.display = "none";
+      broadcastToSiblings({ type: "MCHART_SYNC_FOCUS", idx: -1, showLine: false });
+    }
+
+    elTop.addEventListener("mousedown", onMouseDown, true);
+    elTop.addEventListener("contextmenu", onContextMenu, true);
+    elTop.addEventListener("mousemove", onMove);
+    elTop.addEventListener("touchmove", onMove, { passive: true });
+    elTop.addEventListener("touchstart", onMove, { passive: true });
+    elTop.addEventListener("touchend", onRelease, { passive: true });
+    elTop.addEventListener("touchcancel", onRelease, { passive: true });
+    elTop.addEventListener("mouseup", onRelease, true);
+    elTop.addEventListener("mouseleave", onLeave);
+
+    if (typeof ResizeObserver !== "undefined" && rootEl) {
+      var rzTimer = null;
+      new ResizeObserver(function() {
+        sendSetFrameHeight();
+        clearTimeout(rzTimer);
+        rzTimer = setTimeout(function() {
+          if (elTop && elTop._fullLayout) Plotly.Plots.resize(elTop);
+        }, 50);
+      }).observe(rootEl);
+    }
+  }
+
+  function handleStreamlitRender(args) {
+    if (!args || !args.fig_top_json) return;
+    var pTop = JSON.parse(args.fig_top_json);
+    var pureTicker = String(args.pure_ticker || "").trim().toUpperCase();
+    var renderKey = String(args.render_key || pureTicker);
+    var isSameRender = (renderKey === state.renderKey);
+
+    state.pureTicker = pureTicker;
+    state.dates = args.dates || [];
+    state.opens = args.opens || [];
+    state.highs = args.highs || [];
+    state.lows = args.lows || [];
+    state.closes = args.closes || [];
+    state.vols = args.vols || [];
+    state.ma5s = args.ma5s || [];
+    state.ma20s = args.ma20s || [];
+    state.ma60s = args.ma60s || [];
+    state.turnovers = args.turnovers || [];
+    var wObj = args.weather_payload || { enabled: false, items: [] };
+    state.weatherEnabled = Boolean(wObj && wObj.enabled);
+    state.weatherItems = (wObj && Array.isArray(wObj.items)) ? wObj.items : [];
+    state.baseAnns = Array.isArray(pTop.layout.annotations) ? pTop.layout.annotations.slice() : [];
+    state.baseShapes = Array.isArray(pTop.layout.shapes) ? pTop.layout.shapes.slice() : [];
+    if (state.weatherEnabled) {
+      state.baseShapes.push({
+        type: "rect", xref: "paper", x0: 0, x1: 1, yref: "paper", y0: -0.235, y1: -0.088,
+        fillcolor: "rgba(226,232,240,0.92)", line: { color: "rgba(148,163,184,0.95)", width: 1 }
+      });
+    }
+    state.totalPoints = state.dates.length;
+
+    var cloudLines = Array.isArray(args.initial_trend_lines) ? args.initial_trend_lines : [];
+    var cloudReady = Boolean(args.cloud_trend_ready);
+    var loc = getLocalState(pureTicker);
+
+    // 智慧合併雲端與本機趨勢線：絕不讓尚未同步完成的空陣列洗掉本機剛畫好的線
+    if (cloudLines.length > 0) {
+      state.trendLines = cloudLines.slice();
+      setLocalState(pureTicker, state.trendLines, false, Date.now());
+    } else if (loc.dirty && loc.lines.length > 0) {
+      state.trendLines = loc.lines.slice();
+      setTimeout(function() {
+        sendComponentValue({ code: pureTicker, lines: state.trendLines, ts: loc.updatedAt || Date.now() });
+      }, 200);
+    } else if (cloudReady) {
+      state.trendLines = [];
+      setLocalState(pureTicker, [], false, Date.now());
+    } else if (loc.lines.length > 0) {
+      state.trendLines = loc.lines.slice();
+      setTimeout(function() {
+        sendComponentValue({ code: pureTicker, lines: state.trendLines, ts: loc.updatedAt || Date.now() });
+      }, 200);
+    } else {
+      state.trendLines = [];
+    }
+
+    if (isSameRender && elTop && elTop._fullLayout) {
+      refreshTopShapes();
+      renderInfo(state.lastFocusIdx);
+      sendSetFrameHeight();
+      return;
+    }
+
+    state.renderKey = renderKey;
+    state.drawMode = false;
+    state.pendingPt = null;
+    state.selectedLineId = null;
+
+    var initEnd = (args.initial_end_idx !== null && args.initial_end_idx !== undefined) ? Number(args.initial_end_idx) : (state.totalPoints - 1);
+    var targetDays = Number(args.initial_disp_days) || 20;
+    state.currentR0 = Math.max(0, initEnd - targetDays + 1) - 0.5;
+    state.currentR1 = initEnd + 0.5;
+
+    var b0 = calcBounds(state.currentR0, state.currentR1);
+    var baseTopH = Number(args.top_height) || 296;
+    pTop.layout.height = state.weatherEnabled ? (baseTopH + 18) : baseTopH;
+    elTop.style.height = pTop.layout.height + "px";
+    pTop.layout.xaxis.range = [state.currentR0, state.currentR1];
+    if (pTop.layout.xaxis2) pTop.layout.xaxis2.range = [state.currentR0, state.currentR1];
+    pTop.layout.yaxis.range = b0.p;
+    if (pTop.layout.yaxis2) { pTop.layout.yaxis2.range = b0.v; pTop.layout.yaxis2.tick0 = 0; }
+    if (state.weatherEnabled) {
+      pTop.layout.margin = pTop.layout.margin || {};
+      pTop.layout.margin.b = Math.max(Number(pTop.layout.margin.b) || 28, 76);
+      pTop.layout.margin.autoexpand = false;
+    }
+    pTop.layout.shapes = buildAllShapes(state.currentR0, state.currentR1, b0.p);
+    pTop.layout.annotations = buildTopAnnotations(state.currentR0, state.currentR1);
+
+    Plotly.react(elTop, pTop.data, pTop.layout, PLOTLY_LOCKED_CFG).then(function() {
+      bindChartInteractionEventsOnce();
+      renderInfo(initEnd);
+      sendSetFrameHeight();
+      scheduleBlurParentInputs();
+    });
+  }
+
+  window.addEventListener("message", function(event) {
+    var data = event.data;
+    if (!data || data.type !== "streamlit:render") return;
+    handleStreamlitRender(data.args || {});
+  });
+
+  // 通知 Streamlit 主框架元件已就緒
+  window.parent.postMessage({
+    isStreamlitMessage: true,
+    type: "streamlit:componentReady",
+    apiVersion: 1
+  }, "*");
+})();
+</script>
+</body>
+</html>
