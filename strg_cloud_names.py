@@ -1,19 +1,20 @@
 """
 strg_cloud_names.py - 雲端雙向同步、代號格式辨識、中文股名快取與跨裝置輕量趨勢線儲存模組
-(自 storage.py 依邏輯職責拆分，維持既有雲端同步與四層中文股名備援查詢機制，並強化獨立輕量 trend_lines.json 啟動必拉取、退避重試與防空覆蓋保護)
-版本: 202612052355
+(自 storage.py 依邏輯職責拆分，維持既有雲端同步與四層中文股名備援查詢機制，並強化獨立輕量 trend_lines.json 啟動必拉取、退避重試、防空覆蓋保護，以及自個股 SQLite 資料庫自動救援回補舊趨勢線機制)
+版本: 202612060010
 """
 
 import os
 import re
 import json
 import time
+import sqlite3
 import threading
 import requests
 from bs4 import BeautifulSoup
 
 MODULE_NAME = "strg_cloud_names"
-MODULE_VERSION = "202612052355"
+MODULE_VERSION = "202612060010"
 
 STORAGE_DIR = "."
 HISTORY_FILE = os.path.join(STORAGE_DIR, "stock_history.json")
@@ -185,6 +186,51 @@ def _normalize_trend_lines_list(lines_list: list) -> list:
     return norm_out
 
 
+def _recover_trend_lines_from_stock_db(pure_code: str) -> list:
+    """
+    【修訂說明 2026-12-06】【修改目的與防呆防錯原因】：
+    1. 修改目的：若 `trend_lines.json` 查無 `pure_code` 趨勢線（例如先前容器重建時被空白檔覆寫），
+       自動檢查本地或 Google Drive 雲端之 `data_{pure_code}.db` 內的 `trend_lines` 資料表，
+       救回既有的舊趨勢線紀錄並回補寫入 `trend_lines.json` 上傳雲端。
+    2. 防呆防錯原因：以唯讀方式查詢 `trend_lines` 資料表，遇無表或異常安全回傳空陣列 `[]`，絕不更動 `.db` 檔案。
+    """
+    code_u = str(pure_code or "").strip().upper()
+    if not code_u:
+        return []
+    db_path = os.path.join(STORAGE_DIR, f"data_{code_u}.db")
+    if not os.path.exists(db_path) or os.path.getsize(db_path) < 100:
+        sync_db_pull(code_u)
+    if not os.path.exists(db_path) or os.path.getsize(db_path) < 100:
+        return []
+    try:
+        with sqlite3.connect(db_path) as conn:
+            tbl_chk = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='trend_lines'"
+            ).fetchone()
+            if not tbl_chk:
+                return []
+            rows = conn.execute(
+                "SELECT id, idx1, y1, d1, idx2, y2, d2, kind FROM trend_lines ORDER BY rowid ASC"
+            ).fetchall()
+        recovered = []
+        for r in rows:
+            if not r or not r[0]:
+                continue
+            recovered.append({
+                "id": str(r[0]),
+                "idx1": int(r[1]),
+                "y1": float(r[2]),
+                "d1": str(r[3] or ""),
+                "idx2": int(r[4]),
+                "y2": float(r[5]),
+                "d2": str(r[6] or ""),
+                "kind": str(r[7] or "low"),
+            })
+        return _normalize_trend_lines_list(recovered)
+    except Exception:
+        return []
+
+
 def load_all_trend_lines(force_pull: bool = False) -> dict:
     """
     【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
@@ -208,13 +254,26 @@ def load_all_trend_lines(force_pull: bool = False) -> dict:
 
 
 def get_stock_trend_lines(pure_code: str, force_pull: bool = False) -> list:
-    """取得指定標的之趨勢線清單（直接由輕量 `trend_lines.json` 讀取，換股零下載延遲）"""
+    """
+    【修訂說明 2026-12-06】【修改目的與防呆防錯原因】：
+    1. 修改目的：優先讀取 `trend_lines.json` 中 `pure_code` 的趨勢線；若 `trend_lines.json` 尚無該股紀錄，
+       自動嘗試自 `data_{pure_code}.db` 的 `trend_lines` 資料表救回舊趨勢線並自動回補至 `trend_lines.json` 上傳雲端。
+    2. 防呆防錯原因：救回僅執行一次（回補後即存於 `trend_lines.json`），不影響後續換股速度。
+    """
     code_u = str(pure_code or "").strip().upper()
     if not code_u:
         return []
     all_map = load_all_trend_lines(force_pull=force_pull)
     raw_list = all_map.get(code_u)
-    return _normalize_trend_lines_list(raw_list if isinstance(raw_list, list) else [])
+    norm_list = _normalize_trend_lines_list(raw_list if isinstance(raw_list, list) else [])
+    if norm_list:
+        return norm_list
+
+    recovered_from_db = _recover_trend_lines_from_stock_db(code_u)
+    if recovered_from_db:
+        save_stock_trend_lines(code_u, recovered_from_db)
+        return recovered_from_db
+    return []
 
 
 def save_stock_trend_lines(pure_code: str, lines_list: list) -> bool:
