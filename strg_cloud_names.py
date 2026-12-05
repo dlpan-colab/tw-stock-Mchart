@@ -1,20 +1,21 @@
 """
 strg_cloud_names.py - 雲端雙向同步、代號格式辨識、中文股名快取與跨裝置輕量趨勢線儲存模組
-(自 storage.py 依邏輯職責拆分，維持既有雲端同步與四層中文股名備援查詢機制，並強化獨立輕量 trend_lines.json 啟動必拉取、退避重試、防空覆蓋保護，以及自個股 SQLite 資料庫自動救援回補舊趨勢線機制)
-版本: 202612060010
+(自 storage.py 依邏輯職責拆分，維持既有雲端同步與四層中文股名備援查詢機制，並強化獨立輕量 trend_lines.json 啟動必拉取、退避重試、防空覆蓋保護，以及自個股 SQLite 資料庫舊欄位自動救援回補舊趨勢線機制)
+版本: 202612060025
 """
 
 import os
 import re
 import json
 import time
+import bisect
 import sqlite3
 import threading
 import requests
 from bs4 import BeautifulSoup
 
 MODULE_NAME = "strg_cloud_names"
-MODULE_VERSION = "202612060010"
+MODULE_VERSION = "202612060025"
 
 STORAGE_DIR = "."
 HISTORY_FILE = os.path.join(STORAGE_DIR, "stock_history.json")
@@ -186,13 +187,29 @@ def _normalize_trend_lines_list(lines_list: list) -> list:
     return norm_out
 
 
-def _recover_trend_lines_from_stock_db(pure_code: str) -> list:
+def _resolve_date_to_idx(d_str: str, sorted_dates: list, date_to_idx: dict) -> int:
+    """將 YYYY-MM-DD 交易日精準對應至交易日序列索引，若非交易日則對齊最近交易日"""
+    d_norm = str(d_str or "").strip()[:10]
+    if not d_norm or not sorted_dates:
+        return -1
+    if d_norm in date_to_idx:
+        return date_to_idx[d_norm]
+    pos = bisect.bisect_left(sorted_dates, d_norm)
+    if pos <= 0:
+        return 0
+    if pos >= len(sorted_dates):
+        return len(sorted_dates) - 1
+    return pos
+
+
+def _recover_trend_lines_from_stock_db(pure_code: str, trade_dates: list = None) -> list:
     """
     【修訂說明 2026-12-06】【修改目的與防呆防錯原因】：
-    1. 修改目的：若 `trend_lines.json` 查無 `pure_code` 趨勢線（例如先前容器重建時被空白檔覆寫），
-       自動檢查本地或 Google Drive 雲端之 `data_{pure_code}.db` 內的 `trend_lines` 資料表，
-       救回既有的舊趨勢線紀錄並回補寫入 `trend_lines.json` 上傳雲端。
-    2. 防呆防錯原因：以唯讀方式查詢 `trend_lines` 資料表，遇無表或異常安全回傳空陣列 `[]`，絕不更動 `.db` 檔案。
+    1. 修改目的：使用舊版 `storage.py` 實際資料表欄位 (`line_id, p1_date, p1_price, p2_date, p2_price, line_type`)
+       查詢本地或 Google Drive 雲端之 `data_{pure_code}.db`，並依交易日序列自動還原 `idx1`、`idx2`，
+       救回所有先前繪製的舊趨勢線紀錄並回補至 `trend_lines.json`。
+    2. 防呆防錯原因：若外部未傳入 `trade_dates`，自動由該 `.db` 內的 `daily_quotes` 資料表讀取交易日軸進行對齊；
+       唯讀查詢，遇無表或異常安全回傳空陣列 `[]`。
     """
     code_u = str(pure_code or "").strip().upper()
     if not code_u:
@@ -209,26 +226,68 @@ def _recover_trend_lines_from_stock_db(pure_code: str) -> list:
             ).fetchone()
             if not tbl_chk:
                 return []
-            rows = conn.execute(
-                "SELECT id, idx1, y1, d1, idx2, y2, d2, kind FROM trend_lines ORDER BY rowid ASC"
-            ).fetchall()
-        recovered = []
-        for r in rows:
-            if not r or not r[0]:
-                continue
-            recovered.append({
-                "id": str(r[0]),
-                "idx1": int(r[1]),
-                "y1": float(r[2]),
-                "d1": str(r[3] or ""),
-                "idx2": int(r[4]),
-                "y2": float(r[5]),
-                "d2": str(r[6] or ""),
-                "kind": str(r[7] or "low"),
-            })
-        return _normalize_trend_lines_list(recovered)
-    except Exception:
-        return []
+            cols_info = conn.execute("PRAGMA table_info(trend_lines)").fetchall()
+            col_names = {str(c[1]).strip().lower() for c in cols_info if len(c) > 1}
+
+            ref_dates = [str(d)[:10] for d in (trade_dates or []) if d]
+            if not ref_dates:
+                q_chk = conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='daily_quotes'"
+                ).fetchone()
+                if q_chk:
+                    q_rows = conn.execute(
+                        "SELECT date FROM daily_quotes ORDER BY date ASC"
+                    ).fetchall()
+                    ref_dates = [str(r[0])[:10] for r in q_rows if r and r[0]]
+
+            date_to_idx = {dt: i for i, dt in enumerate(ref_dates)}
+
+            if "line_id" in col_names and "p1_date" in col_names:
+                rows = conn.execute(
+                    "SELECT line_id, p1_date, p1_price, p2_date, p2_price, line_type FROM trend_lines ORDER BY rowid ASC"
+                ).fetchall()
+                recovered = []
+                for r in rows:
+                    if not r or not r[0]:
+                        continue
+                    d1_s = str(r[1] or "")[:10]
+                    d2_s = str(r[3] or "")[:10]
+                    i1 = _resolve_date_to_idx(d1_s, ref_dates, date_to_idx)
+                    i2 = _resolve_date_to_idx(d2_s, ref_dates, date_to_idx)
+                    if i1 < 0 or i2 < 0 or i1 == i2:
+                        continue
+                    recovered.append({
+                        "id": str(r[0]),
+                        "idx1": i1,
+                        "y1": float(r[2]),
+                        "d1": d1_s,
+                        "idx2": i2,
+                        "y2": float(r[4]),
+                        "d2": d2_s,
+                        "kind": str(r[5] or "low"),
+                    })
+                return _normalize_trend_lines_list(recovered)
+            elif "id" in col_names and "idx1" in col_names:
+                rows = conn.execute(
+                    "SELECT id, idx1, y1, d1, idx2, y2, d2, kind FROM trend_lines ORDER BY rowid ASC"
+                ).fetchall()
+                recovered = [
+                    {
+                        "id": str(r[0]),
+                        "idx1": int(r[1]),
+                        "y1": float(r[2]),
+                        "d1": str(r[3] or ""),
+                        "idx2": int(r[4]),
+                        "y2": float(r[5]),
+                        "d2": str(r[6] or ""),
+                        "kind": str(r[7] or "low"),
+                    }
+                    for r in rows if r and r[0]
+                ]
+                return _normalize_trend_lines_list(recovered)
+    except Exception as e:
+        print(f"[TrendLines] DB recovery warning for {code_u}: {e}")
+    return []
 
 
 def load_all_trend_lines(force_pull: bool = False) -> dict:
@@ -253,12 +312,12 @@ def load_all_trend_lines(force_pull: bool = False) -> dict:
     return {}
 
 
-def get_stock_trend_lines(pure_code: str, force_pull: bool = False) -> list:
+def get_stock_trend_lines(pure_code: str, force_pull: bool = False, trade_dates: list = None) -> list:
     """
     【修訂說明 2026-12-06】【修改目的與防呆防錯原因】：
-    1. 修改目的：優先讀取 `trend_lines.json` 中 `pure_code` 的趨勢線；若 `trend_lines.json` 尚無該股紀錄，
-       自動嘗試自 `data_{pure_code}.db` 的 `trend_lines` 資料表救回舊趨勢線並自動回補至 `trend_lines.json` 上傳雲端。
-    2. 防呆防錯原因：救回僅執行一次（回補後即存於 `trend_lines.json`），不影響後續換股速度。
+    1. 修改目的：優先讀取 `trend_lines.json` 中 `pure_code` 的趨勢線（並依 `trade_dates` 重新校準 `d1`/`d2` 對應之最新 `idx1`/`idx2`）；
+       若 `trend_lines.json` 尚無該股紀錄，自動自 `data_{pure_code}.db` 的 `trend_lines` 資料表救回舊趨勢線並回補至 `trend_lines.json` 上傳雲端。
+    2. 防呆防錯原因：依日期重新校準索引可確保隨時間新增交易日後，趨勢線仍精準錨定在原始高低點 K 棒日期上。
     """
     code_u = str(pure_code or "").strip().upper()
     if not code_u:
@@ -266,10 +325,19 @@ def get_stock_trend_lines(pure_code: str, force_pull: bool = False) -> list:
     all_map = load_all_trend_lines(force_pull=force_pull)
     raw_list = all_map.get(code_u)
     norm_list = _normalize_trend_lines_list(raw_list if isinstance(raw_list, list) else [])
+
     if norm_list:
+        if trade_dates:
+            ref_dates = [str(d)[:10] for d in trade_dates if d]
+            date_to_idx = {dt: i for i, dt in enumerate(ref_dates)}
+            for item in norm_list:
+                if item.get("d1") in date_to_idx:
+                    item["idx1"] = date_to_idx[item["d1"]]
+                if item.get("d2") in date_to_idx:
+                    item["idx2"] = date_to_idx[item["d2"]]
         return norm_list
 
-    recovered_from_db = _recover_trend_lines_from_stock_db(code_u)
+    recovered_from_db = _recover_trend_lines_from_stock_db(code_u, trade_dates=trade_dates)
     if recovered_from_db:
         save_stock_trend_lines(code_u, recovered_from_db)
         return recovered_from_db
@@ -278,12 +346,10 @@ def get_stock_trend_lines(pure_code: str, force_pull: bool = False) -> list:
 
 def save_stock_trend_lines(pure_code: str, lines_list: list) -> bool:
     """
-    【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
+    【修訂說明 2026-12-06】【修改目的與防呆防錯原因】：
     1. 修改目的：先拉取最新雲端 `trend_lines.json` 合併其他標的紀錄後，更新指定標的 `pure_code` 的趨勢線清單，
-       寫入本地並立即同步推送 `trend_lines.json` 至 Google Drive `StockApp`（僅 1～2 KB，耗時極短），
-       實現筆電與手機跨裝置即時同步且不影響任何 `.db` 檔案。
-    2. 防呆防錯原因：加入防空覆蓋保護——若雲端拉取失敗（`not _TREND_LINES_SYNC_CONFIRMED` 且雲端可能有舊檔），
-       禁止寫入並推送不完整 `trend_lines.json` 覆蓋其他標的趨勢線；更新前後相同時略過重複上傳。
+       寫入本地並立即同步推送 `trend_lines.json` 至 Google Drive `StockApp`（透過 `files().update()` 更新您已建立之雲端小檔）。
+    2. 防呆防錯原因：加入防空覆蓋保護與 `push_file` 回傳值檢核，確認雲端寫入成功才回傳 `True`。
     """
     code_u = str(pure_code or "").strip().upper()
     if not code_u:
@@ -317,8 +383,10 @@ def save_stock_trend_lines(pure_code: str, lines_list: list) -> bool:
         with open(TREND_LINES_FILE, "w", encoding="utf-8") as f:
             json.dump(all_map, f, ensure_ascii=False, indent=2)
         from cloud_sync import push_file
-        push_file(TREND_LINES_FILE, "trend_lines.json")
-        return True
+        pushed = bool(push_file(TREND_LINES_FILE, "trend_lines.json"))
+        if not pushed:
+            print(f"[CloudSync] TrendLines push returned False for {code_u}.")
+        return pushed
     except Exception as e:
         print(f"[CloudSync] TrendLines push warning for {code_u}: {e}")
         return False
