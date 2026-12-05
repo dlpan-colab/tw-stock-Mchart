@@ -1,7 +1,7 @@
 """
 app_stock_view.py - 主頁籤 2「📈 個股」介面渲染模組
 (自 app.py 依邏輯職責拆分，維持上下雙複合選單、共用主圖與五大子頁籤互動機制，並整合四鍵同列、獨立代號輸入框與無跨域阻擋之輕量 trend_lines.json 跨裝置雲端同步)
-版本: 202612051710
+版本: 202612051715
 """
 
 import json
@@ -42,7 +42,7 @@ from ftch_vix import (
 )
 
 MODULE_NAME = "app_stock_view"
-MODULE_VERSION = "202612051710"
+MODULE_VERSION = "202612051715"
 
 
 def _on_trendline_bridge_change():
@@ -108,8 +108,9 @@ def render_stock_tab(
     """
     【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
     1. 修改目的：
-       - 於頁面初次載入時自雲端拉取輕量 `trend_lines.json`（僅約 1～2 KB，換股時直接讀取本地快取零下載延遲），
-         並建立隱藏原生同步橋接輸入框接收前端 K 線圖 `MCHART_TRENDLINES_SYNC` 訊息寫回雲端。
+       - 精準限定僅隱藏單一趨勢線同步橋接輸入框（`div[data-testid="stTextInput"]:has(input[aria-label="TL_CLOUD_BRIDGE_SYNC"])`），
+         徹底避免外層 `stVerticalBlock` 被推離可視畫面導致全白。
+       - 於頁面初次載入時自雲端拉取輕量 `trend_lines.json`（僅約 1～2 KB，換股時直接讀取本地快取零下載延遲）。
     2. 防呆防錯原因：完整保留台北氣候變化燈號、五大獨立子頁籤與所有既有多空指標功能 100% 不變。
     """
     auth_st = cloud_sync.get_auth_status()
@@ -120,13 +121,13 @@ def render_stock_tab(
         unsafe_allow_html=True,
     )
 
-    # 隱藏趨勢線雲端同步橋接輸入框（僅佔 0px 高度，接收主圖 iframe postMessage 寫入並觸發 Enter 送出）
+    # 隱藏趨勢線雲端同步橋接輸入框（精準僅隱藏該輸入框本身，絕不影響外層主畫面容器）
     if st.session_state.pop("clear_tl_bridge_input", False):
         st.session_state.tl_cloud_bridge_input = ""
     st.markdown(
         """
         <style>
-        div[data-testid="stVerticalBlock"]:has(.tl-bridge-anchor) {
+        div[data-testid="stTextInput"]:has(input[aria-label="TL_CLOUD_BRIDGE_SYNC"]) {
             position: fixed !important;
             left: -9999px !important;
             top: -9999px !important;
@@ -140,14 +141,12 @@ def render_stock_tab(
         """,
         unsafe_allow_html=True,
     )
-    with st.container():
-        st.markdown("<div class='tl-bridge-anchor'></div>", unsafe_allow_html=True)
-        st.text_input(
-            "TL_CLOUD_BRIDGE_SYNC",
-            key="tl_cloud_bridge_input",
-            on_change=_on_trendline_bridge_change,
-            label_visibility="collapsed",
-        )
+    st.text_input(
+        "TL_CLOUD_BRIDGE_SYNC",
+        key="tl_cloud_bridge_input",
+        on_change=_on_trendline_bridge_change,
+        label_visibility="collapsed",
+    )
     components.html(
         """
         <script>
