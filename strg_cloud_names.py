@@ -1,7 +1,7 @@
 """
-strg_cloud_names.py - 雲端雙向同步、代號格式辨識與中文股名快取模組 
-(自 storage.py 依邏輯職責拆分，維持既有雲端同步與四層中文股名備援查詢機制)
-版本: 202611270810
+strg_cloud_names.py - 雲端雙向同步、代號格式辨識、中文股名快取與跨裝置輕量趨勢線儲存模組
+(自 storage.py 依邏輯職責拆分，維持既有雲端同步與四層中文股名備援查詢機制，並新增獨立輕量 trend_lines.json 跨裝置同步)
+版本: 202612051700
 """
 
 import os
@@ -13,11 +13,12 @@ import requests
 from bs4 import BeautifulSoup
 
 MODULE_NAME = "strg_cloud_names"
-MODULE_VERSION = "202611270810"
+MODULE_VERSION = "202612051700"
 
 STORAGE_DIR = "."
 HISTORY_FILE = os.path.join(STORAGE_DIR, "stock_history.json")
 NAMES_CACHE_FILE = os.path.join(STORAGE_DIR, "tw_stock_names.json")
+TREND_LINES_FILE = os.path.join(STORAGE_DIR, "trend_lines.json")
 
 # 【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
 # 記錄「雲端確認已有檔案（或查詢逾時無法確認不存在），但 3 次退避重試皆下載失敗」之股票代號集合。
@@ -49,15 +50,13 @@ COMMON_STOCK_NAMES = {
     # 主要市場指數
     "^TWII": "加權指數", "^TWOII": "櫃買指數",
     "^DJI": "道瓊指數", "^IXIC": "那斯達克", "^SOX": "費城半導體", "^GSPC": "標普500",
-    "^N225": "日經225", "^KS11": "韓國綜合",
-    "^FTSE": "英國富時100", "^GDAXI": "德國DAX", "^FCHI": "法國CAC40",
+    "^N225": "日經225", "^KS11": "韓國綜合", "^FTSE": "英國富時100", "^GDAXI": "德國DAX", "^FCHI": "法國CAC40",
     # 常用台股 ETF（含反向與槓桿型）
     "0050": "元大台灣50", "0056": "元大高股息", "00878": "國泰永續高股息",
     "00919": "群益台灣精選高息", "00929": "復華台灣科技優息", "00940": "元大台灣價值高息",
     "006208": "富邦台50", "00631L": "元大台灣50正2", "00632R": "元大台灣50反1",
-    "00663L": "國泰臺灣加權正2", "00664R": "國泰臺灣加權反1",
-    "00675L": "富邦臺灣加權正2", "00676R": "富邦臺灣加權反1",
-    "00685L": "群益臺灣加權正2", "00686R": "群益臺灣加權反1",
+    "00663L": "國泰臺灣加權正2", "00664R": "國泰臺灣加權反1", "00675L": "富邦臺灣加權正2",
+    "00676R": "富邦臺灣加權反1", "00685L": "群益臺灣加權正2", "00686R": "群益臺灣加權反1",
     "00691R": "兆豐藍籌30反1", "00679B": "元大美債20年", "00687B": "國泰20年美債",
     # 常用個股
     "1101": "台泥", "1102": "亞泥", "1104": "環泥", "1216": "統一",
@@ -85,6 +84,7 @@ def _do_sync_cloud_pull():
         from cloud_sync import pull_file
         pull_file("stock_history.json", HISTORY_FILE)
         pull_file("tw_stock_names.json", NAMES_CACHE_FILE)
+        pull_file("trend_lines.json", TREND_LINES_FILE)
     except Exception as e:
         print(f"[CloudSync] Pull warning: {e}")
 
@@ -119,6 +119,108 @@ def _sync_cloud_push(allow_empty_history: bool = False):
     _async_run(_do_sync_cloud_push, allow_empty_history=allow_empty_history)
 
 
+def _normalize_trend_lines_list(lines_list: list) -> list:
+    """正規化單一標的趨勢線清單，確保欄位完整且無重複 ID"""
+    norm_out = []
+    seen_ids = set()
+    for item in (lines_list or []):
+        if not isinstance(item, dict):
+            continue
+        lid = str(item.get("id", "")).strip()
+        if not lid or lid in seen_ids:
+            continue
+        try:
+            i1 = int(item.get("idx1"))
+            y1 = float(item.get("y1"))
+            i2 = int(item.get("idx2"))
+            y2 = float(item.get("y2"))
+        except Exception:
+            continue
+        if i1 == i2:
+            continue
+        seen_ids.add(lid)
+        norm_out.append({
+            "id": lid,
+            "idx1": i1,
+            "y1": y1,
+            "d1": str(item.get("d1", "") or "")[:10],
+            "idx2": i2,
+            "y2": y2,
+            "d2": str(item.get("d2", "") or "")[:10],
+            "kind": str(item.get("kind", "low") or "low"),
+        })
+    return norm_out
+
+
+def load_all_trend_lines(force_pull: bool = False) -> dict:
+    """
+    【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
+    1. 修改目的：讀取全市場輕量趨勢線集中檔 `trend_lines.json`（僅約 1～2 KB，結構為 `{"6425": [...], ...}`）；
+       當 `force_pull=True`（如頁面初次載入或跨裝置刷新）或本地尚無該檔時，自 Google Drive `StockApp` 拉取最新小檔，
+       換股時直接讀取本地記憶體／小檔，完全不重抓整顆 `.db` 資料庫。
+    2. 防呆防錯原因：若雲端尚無 `trend_lines.json` 或網路暫時異常，安全回傳本地既有字典（或空字典 `{}`）。
+    """
+    if force_pull or not os.path.exists(TREND_LINES_FILE):
+        try:
+            from cloud_sync import pull_file
+            pull_file("trend_lines.json", TREND_LINES_FILE)
+        except Exception as e:
+            print(f"[CloudSync] TrendLines pull warning: {e}")
+
+    try:
+        if os.path.exists(TREND_LINES_FILE):
+            with open(TREND_LINES_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def get_stock_trend_lines(pure_code: str, force_pull: bool = False) -> list:
+    """取得指定標的之趨勢線清單（直接由輕量 `trend_lines.json` 讀取，換股零下載延遲）"""
+    code_u = str(pure_code or "").strip().upper()
+    if not code_u:
+        return []
+    all_map = load_all_trend_lines(force_pull=force_pull)
+    raw_list = all_map.get(code_u)
+    return _normalize_trend_lines_list(raw_list if isinstance(raw_list, list) else [])
+
+
+def save_stock_trend_lines(pure_code: str, lines_list: list) -> bool:
+    """
+    【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
+    1. 修改目的：先拉取最新雲端 `trend_lines.json` 合併其他標的紀錄後，更新指定標的 `pure_code` 的趨勢線清單，
+       寫入本地並立即同步推送 `trend_lines.json` 至 Google Drive `StockApp`（僅 1～2 KB，耗時極短），
+       實現筆電與手機跨裝置即時同步且不影響任何 `.db` 檔案。
+    2. 防呆防錯原因：若更新前後內容完全相同則略過重複上傳；寫入採同步 `push_file` 確保頁面重新整理前已落盤雲端。
+    """
+    code_u = str(pure_code or "").strip().upper()
+    if not code_u:
+        return False
+    norm_lines = _normalize_trend_lines_list(lines_list)
+    all_map = load_all_trend_lines(force_pull=True)
+    old_lines = _normalize_trend_lines_list(all_map.get(code_u) if isinstance(all_map.get(code_u), list) else [])
+    if old_lines == norm_lines and os.path.exists(TREND_LINES_FILE):
+        return True
+
+    if norm_lines:
+        all_map[code_u] = norm_lines
+    else:
+        all_map.pop(code_u, None)
+
+    try:
+        with open(TREND_LINES_FILE, "w", encoding="utf-8") as f:
+            json.dump(all_map, f, ensure_ascii=False, indent=2)
+        from cloud_sync import push_file
+        push_file(TREND_LINES_FILE, "trend_lines.json")
+        return True
+    except Exception as e:
+        print(f"[CloudSync] TrendLines push warning for {code_u}: {e}")
+        return False
+
+
 def _do_sync_db_pull(pure_code: str, status_callback=None) -> bool:
     """
     【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
@@ -132,10 +234,7 @@ def _do_sync_db_pull(pure_code: str, status_callback=None) -> bool:
         db_name = f"data_{code_u}.db"
         local_path = os.path.join(STORAGE_DIR, db_name)
         ok, remote_exists_or_unknown = pull_file_detailed(
-            db_name,
-            local_path,
-            max_retries=3,
-            status_callback=status_callback
+            db_name, local_path, max_retries=3, status_callback=status_callback
         )
         if ok:
             _CLOUD_PULL_FAILED_CODES.discard(code_u)
@@ -265,9 +364,9 @@ def get_stock_chinese_name(pure_code: str) -> str:
                     n = str(row.get("Name", "")).replace("\u3000", " ").strip()
                     if c and n:
                         COMMON_STOCK_NAMES[c] = n
-                        if c == pure_code:
-                            _save_name_cache(pure_code, n)
-                            return n
+                    if c == pure_code:
+                        _save_name_cache(pure_code, n)
+                        return n
     except Exception:
         pass
 
@@ -301,4 +400,5 @@ def get_stock_chinese_name(pure_code: str) -> str:
         pass
 
     return pure_code
+
 ## EOF strg_cloud_names.py
