@@ -1,7 +1,7 @@
 """
 ftch_broker.py - 富邦券商分點進出排行、逐日明細與全市場分點批次增補模組
-(自 data_fetcher.py 依邏輯職責拆分，維持既有 16:00 更新時機點對齊、最後更新日規則校準與批次增補機制，並落實統計表與日況分離略過及本地 SQLite 舊帳本優先查詢去重)
-版本: 202612042041
+(自 data_fetcher.py 依邏輯職責拆分，維持既有 16:00 更新時機點對齊、最後更新日規則校準與批次增補機制，並落實統計表與日況分離略過、本地 SQLite 舊帳本優先查詢去重，以及將分點逐日明細抓取範圍由前 5 名放寬至前 10 名)
+版本: 202612052310
 """
 
 import re
@@ -25,7 +25,7 @@ from strg_cloud_names import is_cloud_db_pull_failed
 from ftch_kline_chip import fetch_stock_daily_k
 
 MODULE_NAME = "ftch_broker"
-MODULE_VERSION = "202612042041"
+MODULE_VERSION = "202612052310"
 
 MDJ_BASE_DOMAIN = "https://fubon-ebrokerdj.fbs.com.tw"
 MDJ_HEADERS = {
@@ -441,9 +441,9 @@ def ensure_focus_date_broker_daily_series(
     include_60d: bool = False,
 ) -> bool:
     """
-    【修訂說明 2026-12-04】【修改目的與防呆防錯原因】：
-    1. 修改目的：補抓指定關注日缺少的分點日況時，優先沿用資料庫已存在的 `broker_range_rank` 統計排行
-       （不重抓 `zco.djhtm`），且抓單一分點明細前透過 `_get_or_fetch_broker_df` 先查本地 SQLite `broker_daily_trades`。
+    【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
+    1. 修改目的：補抓指定關注日缺少的分點日況時，將抓取單一分點逐日明細的上限由前 5 名放寬至前 10 名（`head(10)`），
+       提升主力分點近 240 日連續軌跡覆蓋率，同時優先沿用資料庫已存在的 `broker_range_rank` 與本地 SQLite `broker_daily_trades`。
     2. 防呆防錯原因：使用 `_is_focus_series_complete` 檢核，避免空陣列佔位誤判；一旦寫入資料庫，後續重複點擊秒開。
     """
     code = str(pure_code or "").strip().upper()
@@ -497,7 +497,7 @@ def ensure_focus_date_broker_daily_series(
         for side_key, df_side in (("buy", df_b), ("sell", df_s)):
             if df_side is None or df_side.empty:
                 continue
-            for rank_idx, (_, row) in enumerate(df_side.head(5).iterrows(), start=1):
+            for rank_idx, (_, row) in enumerate(df_side.head(10).iterrows(), start=1):
                 b_name = str(row.get("分點名稱", "")).strip()
                 d_url = str(row.get("明細網址", "")).strip()
                 tot_net = int(row.get("買賣超(張)", 0) or 0)
@@ -543,14 +543,9 @@ def batch_sync_all_stocks_brokers(
     progress_callback=None
 ) -> str:
     """
-    【修訂說明 2026-12-04】【修改目的與防呆防錯原因】：
-    1. 修改目的：徹底解決重複上網下載已存分點資料的三項根因：
-       (a) 統計排行（`broker_range_rank`）與分點日況（`broker_focus_daily_series`）分離檢查：
-           若該交易日 1/10/20 日統計排行已存在資料庫，直接沿用舊紀錄、絕不再上網重抓 `zco.djhtm` 統計表。
-       (b) 放寬日況完成門檻：只要 `w10` 與 `w20` 各自在買超或賣超任一邊已有有效序列，且統計排行也齊全，
-           直接略過該日（零網路請求）。
-       (c) 補抓前先翻本地 SQLite 舊帳本：透過 `_get_or_fetch_broker_df` 先查 `broker_daily_trades`，
-           本地資料庫已涵蓋該分點區間時直接切片寫入（零上網請求），唯有本地資料庫缺漏時才向富邦抓 120 日明細。
+    【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
+    1. 修改目的：將全市場個股分點統計與日況批次增補抓取單一分點逐日明細的範圍，由買超／賣超前 5 名放寬至前 10 名（`head(10)`），
+       並延續統計排行與分點日況分離檢查、本地 SQLite 舊帳本優先查詢去重，避免重複下載已存分點資料。
     2. 防呆防錯原因：維持雲端庫下載失敗防覆蓋保護，且僅在實際寫入新資料時才推送雲端。
     """
     hist_list = load_stock_history()
@@ -752,7 +747,7 @@ def batch_sync_all_stocks_brokers(
                     updated_days_total += 1
                     stock_wrote_any = True
 
-            # 2. 分點日況（w10 與 w20 前 5 名）：先翻本地 SQLite broker_daily_trades，缺的才抓網站
+            # 2. 分點日況（w10 與 w20 前 10 名）：先翻本地 SQLite broker_daily_trades，缺的才抓網站
             focus_wrote_this_day = False
             for w in (10, 20):
                 if (w == 10 and w10_ok) or (w == 20 and w20_ok):
@@ -764,7 +759,7 @@ def batch_sync_all_stocks_brokers(
                 for side_key, df_side in (("buy", df_b), ("sell", df_s)):
                     if df_side is None or df_side.empty:
                         continue
-                    for rank_idx, (_, row) in enumerate(df_side.head(5).iterrows(), start=1):
+                    for rank_idx, (_, row) in enumerate(df_side.head(10).iterrows(), start=1):
                         b_name = str(row.get("分點名稱", "")).strip()
                         d_url = str(row.get("明細網址", "")).strip()
                         tot_net = int(row.get("買賣超(張)", 0) or 0)
