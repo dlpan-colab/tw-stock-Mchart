@@ -1,7 +1,7 @@
 """
-storage.py - 本地 SQLite 資料庫與股票歷史紀錄管理器（對外統一入口） 
-(依邏輯職責拆分為 strg_cloud_names.py、strg_history_maint.py、strg_broker_mixin.py 與本核心檔案，維持 100% 向後相容匯出)
-版本: 202611270840
+storage.py - 本地 SQLite 資料庫與股票歷史紀錄管理器（對外統一入口）
+(依邏輯職責拆分為 strg_cloud_names.py、strg_history_maint.py、strg_broker_mixin.py 與本核心檔案，維持 100% 向後相容匯出，並新增 K 線趨勢線持久化與雲端同步)
+版本: 202612051645
 """
 
 import os
@@ -9,7 +9,7 @@ import sqlite3
 import pandas as pd
 
 MODULE_NAME = "storage"
-MODULE_VERSION = "202611270840"
+MODULE_VERSION = "202612051645"
 
 from strg_cloud_names import (
     STORAGE_DIR,
@@ -292,8 +292,107 @@ class StockChipStorage(BrokerStorageMixin):
                 )
             ''')
 
+            # 【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
+            # 1. 修改目的：建立 K 線趨勢線資料表 `trend_lines`，將使用者於 K 線圖繪製的兩點延伸趨勢線
+            #    持久化至個股 SQLite 資料庫並隨 `sync_db_push` 同步至 Google Drive `StockApp`，實現筆電與手機跨裝置同步。
+            # 2. 防呆防錯原因：以 `id` 為主鍵，完整儲存起迄索引、價格、交易日與高低點類型。
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS trend_lines (
+                    id TEXT PRIMARY KEY,
+                    idx1 INTEGER,
+                    y1 REAL,
+                    d1 TEXT,
+                    idx2 INTEGER,
+                    y2 REAL,
+                    d2 TEXT,
+                    kind TEXT
+                )
+            ''')
+
             cursor.execute("DELETE FROM shareholding_distribution WHERE level > 15 OR level < 1")
             conn.commit()
+
+    def load_trend_lines(self) -> list:
+        """
+        【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
+        1. 修改目的：讀取該標的儲存於 SQLite 資料庫的所有趨勢線座標清單，供前端 K 線圖初始化載入。
+        2. 防呆防錯原因：若舊資料庫尚未建立 `trend_lines` 資料表或發生查詢異常，安全回傳空陣列 `[]`。
+        """
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                rows = conn.execute(
+                    "SELECT id, idx1, y1, d1, idx2, y2, d2, kind FROM trend_lines ORDER BY rowid ASC"
+                ).fetchall()
+            out = []
+            for r in rows:
+                if not r or not r[0]:
+                    continue
+                out.append({
+                    "id": str(r[0]),
+                    "idx1": int(r[1]),
+                    "y1": float(r[2]),
+                    "d1": str(r[3] or ""),
+                    "idx2": int(r[4]),
+                    "y2": float(r[5]),
+                    "d2": str(r[6] or ""),
+                    "kind": str(r[7] or "low"),
+                })
+            return out
+        except Exception:
+            return []
+
+    def save_trend_lines(self, lines_list: list):
+        """
+        【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
+        1. 修改目的：將該標的最新完整趨勢線清單寫入 SQLite `trend_lines` 資料表並立即呼叫 `sync_db_push(self.pure_code)`
+           上傳雲端，確保筆電與手機兩端新增或刪除趨勢線後即時同步。
+        2. 防呆防錯原因：嚴格檢核每筆線段之 `id`、`idx1 != idx2` 與數值型別；若遇舊庫缺表自動呼叫 `self._init_db()` 補建表並重試。
+        """
+        norm_rows = []
+        seen_ids = set()
+        for item in (lines_list or []):
+            if not isinstance(item, dict):
+                continue
+            lid = str(item.get("id", "")).strip()
+            if not lid or lid in seen_ids:
+                continue
+            try:
+                i1 = int(item.get("idx1"))
+                y1 = float(item.get("y1"))
+                i2 = int(item.get("idx2"))
+                y2 = float(item.get("y2"))
+            except Exception:
+                continue
+            if i1 == i2:
+                continue
+            seen_ids.add(lid)
+            norm_rows.append((
+                lid,
+                i1,
+                y1,
+                str(item.get("d1", "") or "")[:10],
+                i2,
+                y2,
+                str(item.get("d2", "") or "")[:10],
+                str(item.get("kind", "low") or "low"),
+            ))
+
+        def _write_db():
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute("DELETE FROM trend_lines")
+                if norm_rows:
+                    conn.executemany('''
+                        INSERT OR REPLACE INTO trend_lines (id, idx1, y1, d1, idx2, y2, d2, kind)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ''', norm_rows)
+                conn.commit()
+
+        try:
+            _write_db()
+        except sqlite3.OperationalError:
+            self._init_db()
+            _write_db()
+        sync_db_push(self.pure_code)
 
     def get_latest_daily_k_date(self) -> str:
         with sqlite3.connect(self.db_path) as conn:
@@ -380,8 +479,7 @@ class StockChipStorage(BrokerStorageMixin):
                 norm_records.append((r[0], r[1], r[2], r[3], r[4], 0.0, 0.0))
         with sqlite3.connect(self.db_path) as conn:
             conn.executemany('''
-                INSERT OR REPLACE INTO margin_short
-                (date, margin_diff, short_diff, margin_bal, short_bal, margin_money_diff, margin_money_bal)
+                INSERT OR REPLACE INTO margin_short (date, margin_diff, short_diff, margin_bal, short_bal, margin_money_diff, margin_money_bal)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
             ''', norm_records)
             conn.commit()
@@ -414,7 +512,6 @@ class StockChipStorage(BrokerStorageMixin):
                 norm_records.append((str(r[0])[:10], lvl, 0, 0, pct_v))
         if not norm_records:
             return
-
         sql_ins = '''
             INSERT OR REPLACE INTO shareholding_distribution (date, level, holders, shares, percent)
             VALUES (?, ?, ?, ?, ?)
@@ -481,4 +578,5 @@ class StockChipStorage(BrokerStorageMixin):
             if not df.empty:
                 df['date'] = pd.to_datetime(df['date'])
             return df
+
 ## EOF storage.py
