@@ -1,14 +1,17 @@
 """
-app_stock_view.py - 主頁籤 2「📈 個股」介面渲染模組 
-(自 app.py 依邏輯職責拆分，維持上下雙複合選單、共用主圖與五大子頁籤互動機制，並整合四鍵同列與獨立代號輸入框)
-版本: 202611291630
+app_stock_view.py - 主頁籤 2「📈 個股」介面渲染模組
+(自 app.py 依邏輯職責拆分，維持上下雙複合選單、共用主圖與五大子頁籤互動機制，並整合四鍵同列、獨立代號輸入框與趨勢線跨裝置雲端同步)
+版本: 202612051652
 """
 
+import json
 import re
 import streamlit as st
 import streamlit.components.v1 as components
+
 import cloud_sync
 from storage import (
+    StockChipStorage,
     load_stock_history,
     save_stock_history,
     remove_stocks_from_history,
@@ -36,13 +39,44 @@ from ftch_vix import (
 )
 
 MODULE_NAME = "app_stock_view"
-MODULE_VERSION = "202611291630"
+MODULE_VERSION = "202612051652"
+
+
+def _handle_incoming_trend_lines_sync():
+    """
+    【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
+    1. 修改目的：接收前端主圖新增或刪除趨勢線時透過 URL 查詢參數 `tl_sync` 回傳之資料（格式：`{代號}|{JSON陣列}`），
+       立即寫入該標的 SQLite `trend_lines` 資料表並觸發 `sync_db_push` 上傳 Google Drive `StockApp`，實現筆電與手機跨裝置雙向同步。
+    2. 防呆防錯原因：寫入完成後立即清除 `st.query_params["tl_sync"]` 並對齊 `st.session_state.stock_id`，
+       全程包覆 `try...except` 確保異常格式不會中斷頁面渲染。
+    """
+    try:
+        raw_tl = st.query_params.get("tl_sync")
+        if not raw_tl:
+            return
+        raw_str = str(raw_tl).strip()
+        if "tl_sync" in st.query_params:
+            del st.query_params["tl_sync"]
+        if "|" not in raw_str:
+            return
+        tl_code, tl_json = raw_str.split("|", 1)
+        tl_code = tl_code.strip().upper()
+        if not tl_code:
+            return
+        parsed_lines = json.loads(tl_json)
+        if not isinstance(parsed_lines, list):
+            return
+        StockChipStorage(tl_code).save_trend_lines(parsed_lines)
+        st.session_state.stock_id = tl_code
+    except Exception:
+        pass
 
 
 def _on_direct_code_input_change():
     """
     【修訂說明 2026-11-26】【修改目的與防呆防錯原因】：
-    1. 修改目的：獨立 `st.text_input` 輸入股票或指數代號按 Enter 送出時，自動轉大寫並透過 `app.resolve_ticker_code` 正規化後切換 `st.session_state.stock_id`，並設定 `clear_direct_code_input = True` 供下一輪渲染前安全清空輸入框。
+    1. 修改目的：獨立 `st.text_input` 輸入股票或指數代號按 Enter 送出時，自動轉大寫並透過 `app.resolve_ticker_code`
+       正規化後切換 `st.session_state.stock_id`，並設定 `clear_direct_code_input = True` 供下一輪渲染前安全清空輸入框。
     2. 防呆防錯原因：嚴禁於 `on_change` 回呼內直接改寫已綁定之 `st.session_state.direct_stock_code_input`，
        避免觸發 `StreamlitWidgetAlreadyInstantiatedError` 導致切換標的失敗。
     """
@@ -68,12 +102,13 @@ def render_stock_tab(
     get_figures_fn,
 ):
     """
-    【修訂說明 2026-11-29】【修改目的與防呆防錯原因】：
-    1. 修改目的：將「台北氣候變化」燈號與資訊條挪至共用主圖（`get_top_chart_html`）K 線 X 軸文字下方與主圖資訊條，
-       提前取得 `weather_payload` 傳入主圖並自動調整主圖高度，環境指標副圖專注顯示全球 VIX 風險指數。
-    2. 防呆防錯原因：「🌍 環境指標」次頁籤下方的 `☑️ 氣候變化指示（台北）` Check Box 與資料源網址完整保留於原位，
-       未勾選時主圖恢復原始高度且不觸發 Open-Meteo 請求。
+    【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
+    1. 修改目的：先處理前端回傳之 `tl_sync` 趨勢線雲端存檔，並於渲染共用主圖（`get_top_chart_html`）時
+       載入該標的 SQLite／雲端資料庫已儲存的趨勢線清單（`initial_trend_lines`），確保筆電與手機即時共享趨勢線。
+    2. 防呆防錯原因：完整保留台北氣候變化燈號、五大獨立子頁籤與所有既有多空指標功能 100% 不變。
     """
+    _handle_incoming_trend_lines_sync()
+
     auth_st = cloud_sync.get_auth_status()
     status_icon = "🟡" if auth_st == 2 else ("🔵" if auth_st == 1 else "⚪")
     st.markdown(
@@ -89,9 +124,7 @@ def render_stock_tab(
     cur_name_resolved = get_stock_chinese_name(cur_code_upper)
     cur_display_label = next(
         (opt for opt in selector_options if opt.split()[0] == cur_code_upper),
-        f"{cur_code_upper} {cur_name_resolved}".strip()
-        if (cur_name_resolved and cur_name_resolved != cur_code_upper)
-        else cur_code_upper,
+        f"{cur_code_upper} {cur_name_resolved}".strip() if (cur_name_resolved and cur_name_resolved != cur_code_upper) else cur_code_upper,
     )
     if cur_display_label not in selector_options:
         selector_options = [cur_display_label] + selector_options
@@ -199,20 +232,13 @@ def render_stock_tab(
         else:
             active_refresh_cfg = {
                 "base_date": "",
-                "kline_enabled": True,
-                "kline_days": 120,
-                "foreign_enabled": True,
-                "foreign_days": 120,
-                "trust_enabled": True,
-                "trust_days": 120,
-                "dealer_enabled": True,
-                "dealer_days": 120,
-                "margin_enabled": True,
-                "margin_days": 120,
-                "holding_enabled": True,
-                "holding_weeks": 1,
-                "broker_enabled": True,
-                "broker_days": 120,
+                "kline_enabled": True, "kline_days": 120,
+                "foreign_enabled": True, "foreign_days": 120,
+                "trust_enabled": True, "trust_days": 120,
+                "dealer_enabled": True, "dealer_days": 120,
+                "margin_enabled": True, "margin_days": 120,
+                "holding_enabled": True, "holding_weeks": 1,
+                "broker_enabled": True, "broker_days": 120,
             }
         broker_base_date = str(active_refresh_cfg.get("base_date", "") or "").strip()
         if active_refresh_cfg.get("broker_enabled", True):
@@ -264,13 +290,15 @@ def render_stock_tab(
             enabled=weather_enabled,
         )
 
+        stored_trend_lines = StockChipStorage(pure_ticker).load_trend_lines()
+
         base_top_h = int(
             getattr(getattr(fig_top, "layout", None), "height", None)
             or (296 if st.session_state.is_mobile_mode else 336)
         )
         actual_top_h = base_top_h + (34 if weather_enabled else 0)
 
-        # 上半部共用主圖（含台北氣候變化燈號與頂部氣候資訊條）
+        # 上半部共用主圖（含台北氣候變化燈號、頂部氣候資訊條與雲端同步趨勢線）
         top_html = get_top_chart_html(
             fig_top=fig_top,
             df=df_res,
@@ -279,6 +307,7 @@ def render_stock_tab(
             initial_disp_days=st.session_state.disp_days,
             initial_end_idx=safe_end_idx,
             weather_payload=weather_payload,
+            initial_trend_lines=stored_trend_lines,
         )
         components.html(top_html, height=actual_top_h + (78 if weather_enabled else 62), scrolling=False)
 
@@ -427,7 +456,6 @@ def render_stock_tab(
                 """,
                 unsafe_allow_html=True,
             )
-
             with st.container():
                 st.markdown("<div class='env-vix-cb-wrap'></div>", unsafe_allow_html=True)
                 st.markdown(
@@ -435,7 +463,6 @@ def render_stock_tab(
                     "☑️ 選擇顯示之全球 VIX 風險（波動率）指數（僅勾選項目顯示折線圖）：</div>",
                     unsafe_allow_html=True,
                 )
-
                 # 副圖下方配置 10 個 Check Box（每列 5 個，共 2 列）
                 row1_items = VIX_ITEMS_META[:5]
                 row2_items = VIX_ITEMS_META[5:10]
@@ -460,17 +487,17 @@ def render_stock_tab(
                     key="env_weather_taipei_cb",
                 )
 
-            with st.expander("🔗 各風險指數與氣象官方／公開資料源網址一覽", expanded=False):
-                src_lines = []
-                for item_meta in VIX_ITEMS_META:
-                    note_txt = "" if item_meta.get("supported", False) else "（無免費官方歷史源，依約定留空不畫替代指標）"
+                with st.expander("🔗 各風險指數與氣象官方／公開資料源網址一覽", expanded=False):
+                    src_lines = []
+                    for item_meta in VIX_ITEMS_META:
+                        note_txt = "" if item_meta.get("supported", False) else "（無免費官方歷史源，依約定留空不畫替代指標）"
+                        src_lines.append(
+                            f"- **{item_meta['label']}（`{item_meta['code']}`）** — {item_meta['full_name']}{note_txt}：[{item_meta['source_url']}]({item_meta['source_url']})"
+                        )
                     src_lines.append(
-                        f"- **{item_meta['label']}（`{item_meta['code']}`）** — {item_meta['full_name']}{note_txt}：[{item_meta['source_url']}]({item_meta['source_url']})"
+                        f"- **台北每日氣候變化（`25.0330, 121.5654`）** — Open-Meteo 歷史與即時每日氣溫及雨量：[{WEATHER_SOURCE_URL}]({WEATHER_SOURCE_URL})"
                     )
-                src_lines.append(
-                    f"- **台北每日氣候變化（`25.0330, 121.5654`）** — Open-Meteo 歷史與即時每日氣溫及雨量：[{WEATHER_SOURCE_URL}]({WEATHER_SOURCE_URL})"
-                )
-                st.markdown("\n".join(src_lines))
+                    st.markdown("\n".join(src_lines))
 
         # 底部：「目前關注目標」提示列 ＋「◀ 上一檔」＋「純下拉點選（代號 名稱）」＋「下一檔 ▶」＋ 空白緩衝區避開 [Manage app]
         st.markdown("---")
@@ -484,9 +511,7 @@ def render_stock_tab(
         )
         btm_cur_label = next(
             (opt for opt in btm_options if opt.split()[0] == pure_ticker),
-            f"{pure_ticker} {btm_name_res}".strip()
-            if (btm_name_res and btm_name_res != pure_ticker)
-            else pure_ticker,
+            f"{pure_ticker} {btm_name_res}".strip() if (btm_name_res and btm_name_res != pure_ticker) else pure_ticker,
         )
         if btm_cur_label not in btm_options:
             btm_options = [btm_cur_label] + btm_options
@@ -500,8 +525,8 @@ def render_stock_tab(
                 focus_mkt = mkt_matches[-1]
         except Exception:
             pass
-        focus_name_display = btm_name_res if (btm_name_res and btm_name_res != pure_ticker) else pure_ticker
 
+        focus_name_display = btm_name_res if (btm_name_res and btm_name_res != pure_ticker) else pure_ticker
         st.markdown(
             f"<div style='font-size:13.5px; font-weight:700; color:#1e3a8a; margin-bottom:6px;'>"
             f"目前關注目標：{focus_name_display} {pure_ticker} ({focus_mkt})</div>",
