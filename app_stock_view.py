@@ -1,10 +1,9 @@
 """
 app_stock_view.py - 主頁籤 2「📈 個股」介面渲染模組
-(自 app.py 依邏輯職責拆分，維持上下雙複合選單、共用主圖與五大子頁籤互動機制，並整合四鍵同列、獨立代號輸入框與無跨域阻擋之輕量 trend_lines.json 跨裝置雲端同步)
-版本: 202612051715
+(自 app.py 依邏輯職責拆分，維持上下雙複合選單、共用主圖與五大子頁籤互動機制，並整合四鍵同列、獨立代號輸入框與官方雙向元件輕量 trend_lines.json 跨裝置雲端同步)
+版本: 202612051735
 """
 
-import json
 import re
 import streamlit as st
 import streamlit.components.v1 as components
@@ -25,6 +24,7 @@ from strg_cloud_names import (
 )
 from frontend import (
     get_legend_html,
+    render_top_chart_component,
     get_top_chart_html,
     get_tech_tab_html,
     get_env_vix_tab_html,
@@ -42,38 +42,7 @@ from ftch_vix import (
 )
 
 MODULE_NAME = "app_stock_view"
-MODULE_VERSION = "202612051715"
-
-
-def _on_trendline_bridge_change():
-    """
-    【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
-    1. 修改目的：接收前端主圖 iframe 透過父頁面 `postMessage` 寫入 `tl_cloud_bridge_input` 之趨勢線異動 JSON
-       （格式：`{"code":"6425","lines":[...],"ts":1733389000}`），立即呼叫 `save_stock_trend_lines`
-       寫入輕量 `trend_lines.json` 並推送至 Google Drive `StockApp`，實現筆電與手機跨裝置即時同步且不重拉任何 `.db`。
-    2. 防呆防錯原因：透過 `last_tl_bridge_ts` 去重並設定 `clear_tl_bridge_input = True` 供下一輪渲染前安全清空輸入框，
-       避免重複上傳或觸發 `StreamlitWidgetAlreadyInstantiatedError`。
-    """
-    raw_val = str(st.session_state.get("tl_cloud_bridge_input", "") or "").strip()
-    if not raw_val:
-        return
-    st.session_state.clear_tl_bridge_input = True
-    try:
-        obj = json.loads(raw_val)
-        if not isinstance(obj, dict):
-            return
-        tl_code = str(obj.get("code", "")).strip().upper()
-        lines_arr = obj.get("lines")
-        ts_val = str(obj.get("ts", ""))
-        if not tl_code or not isinstance(lines_arr, list):
-            return
-        if ts_val and ts_val == str(st.session_state.get("last_tl_bridge_ts", "")):
-            return
-        st.session_state.last_tl_bridge_ts = ts_val
-        save_stock_trend_lines(tl_code, lines_arr)
-        st.session_state.trend_lines_cloud_pulled = True
-    except Exception:
-        pass
+MODULE_VERSION = "202612051735"
 
 
 def _on_direct_code_input_change():
@@ -108,8 +77,8 @@ def render_stock_tab(
     """
     【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
     1. 修改目的：
-       - 精準限定僅隱藏單一趨勢線同步橋接輸入框（`div[data-testid="stTextInput"]:has(input[aria-label="TL_CLOUD_BRIDGE_SYNC"])`），
-         徹底避免外層 `stVerticalBlock` 被推離可視畫面導致全白。
+       - 改採 Streamlit 官方標準雙向元件 `render_top_chart_component` 渲染共用 K 線主圖，
+         徹底免除跨域沙盒阻擋；畫出或刪除趨勢線時直接接收回傳值並寫入輕量 `trend_lines.json` 上傳雲端。
        - 於頁面初次載入時自雲端拉取輕量 `trend_lines.json`（僅約 1～2 KB，換股時直接讀取本地快取零下載延遲）。
     2. 防呆防錯原因：完整保留台北氣候變化燈號、五大獨立子頁籤與所有既有多空指標功能 100% 不變。
     """
@@ -119,68 +88,6 @@ def render_stock_tab(
         f"<div style='font-size:15px; font-weight:700; color:#1e293b; margin-bottom:2px;'>"
         f"台股技術與籌碼分析 <span style='font-size:12px; color:#64748b;'>v{system_version} {status_icon}</span></div>",
         unsafe_allow_html=True,
-    )
-
-    # 隱藏趨勢線雲端同步橋接輸入框（精準僅隱藏該輸入框本身，絕不影響外層主畫面容器）
-    if st.session_state.pop("clear_tl_bridge_input", False):
-        st.session_state.tl_cloud_bridge_input = ""
-    st.markdown(
-        """
-        <style>
-        div[data-testid="stTextInput"]:has(input[aria-label="TL_CLOUD_BRIDGE_SYNC"]) {
-            position: fixed !important;
-            left: -9999px !important;
-            top: -9999px !important;
-            width: 1px !important;
-            height: 1px !important;
-            overflow: hidden !important;
-            opacity: 0 !important;
-            pointer-events: none !important;
-        }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
-    st.text_input(
-        "TL_CLOUD_BRIDGE_SYNC",
-        key="tl_cloud_bridge_input",
-        on_change=_on_trendline_bridge_change,
-        label_visibility="collapsed",
-    )
-    components.html(
-        """
-        <script>
-        (function(){
-            try {
-                var pWin = window.parent;
-                if (!pWin || pWin.__mchartTlBridgeBound) return;
-                pWin.__mchartTlBridgeBound = true;
-                pWin.addEventListener('message', function(ev) {
-                    var msg = ev.data || {};
-                    if (msg.type !== 'MCHART_TRENDLINES_SYNC') return;
-                    var doc = pWin.document;
-                    if (!doc) return;
-                    var inp = doc.querySelector('input[aria-label="TL_CLOUD_BRIDGE_SYNC"]');
-                    if (!inp) return;
-                    var payloadStr = JSON.stringify({
-                        code: msg.code || '',
-                        lines: Array.isArray(msg.lines) ? msg.lines : [],
-                        ts: msg.ts || Date.now()
-                    });
-                    var nativeSetter = Object.getOwnPropertyDescriptor(pWin.HTMLInputElement.prototype, 'value').set;
-                    nativeSetter.call(inp, payloadStr);
-                    inp.dispatchEvent(new Event('input', { bubbles: true }));
-                    inp.dispatchEvent(new Event('change', { bubbles: true }));
-                    setTimeout(function() {
-                        inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
-                        inp.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
-                    }, 30);
-                });
-            } catch (e) {}
-        })();
-        </script>
-        """,
-        height=0,
     )
 
     history_records = load_stock_history()
@@ -368,10 +275,11 @@ def render_stock_tab(
         )
         actual_top_h = base_top_h + (34 if weather_enabled else 0)
 
-        # 上半部共用主圖（含台北氣候變化燈號、頂部氣候資訊條與無跨域阻擋雲端同步趨勢線）
-        top_html = get_top_chart_html(
+        # 上半部共用主圖：優先使用官方標準雙向元件 render_top_chart_component（免跨域阻擋、自動雲端同步）
+        comp_ret = render_top_chart_component(
             fig_top=fig_top,
             df=df_res,
+            pure_ticker=pure_ticker,
             chart_id=chart_id,
             top_height=actual_top_h,
             initial_disp_days=st.session_state.disp_days,
@@ -380,7 +288,32 @@ def render_stock_tab(
             initial_trend_lines=stored_trend_lines,
             cloud_trend_ready=bool(st.session_state.get("trend_lines_cloud_pulled", False)),
         )
-        components.html(top_html, height=actual_top_h + (78 if weather_enabled else 62), scrolling=False)
+        if isinstance(comp_ret, dict):
+            ret_code = str(comp_ret.get("code", "")).strip().upper()
+            ret_lines = comp_ret.get("lines")
+            ret_ts = str(comp_ret.get("ts", ""))
+            if ret_code == pure_ticker and isinstance(ret_lines, list):
+                last_handled_ts = str(st.session_state.get("last_tl_comp_ts", ""))
+                if not ret_ts or ret_ts != last_handled_ts:
+                    st.session_state.last_tl_comp_ts = ret_ts
+                    save_stock_trend_lines(ret_code, ret_lines)
+        elif comp_ret is None:
+            # 備援：僅於 mchart_top_component 尚未存在時退回舊版 HTML 渲染
+            import os
+            comp_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mchart_top_component")
+            if not os.path.isdir(comp_dir):
+                top_html = get_top_chart_html(
+                    fig_top=fig_top,
+                    df=df_res,
+                    chart_id=chart_id,
+                    top_height=actual_top_h,
+                    initial_disp_days=st.session_state.disp_days,
+                    initial_end_idx=safe_end_idx,
+                    weather_payload=weather_payload,
+                    initial_trend_lines=stored_trend_lines,
+                    cloud_trend_ready=bool(st.session_state.get("trend_lines_cloud_pulled", False)),
+                )
+                components.html(top_html, height=actual_top_h + (78 if weather_enabled else 62), scrolling=False)
 
         # 五大獨立子頁籤：個股指標 / 籌碼 / 分點統計 / 分點日況 / 環境指標
         tab_tech, tab_chip, tab_broker_stats, tab_broker_daily, tab_env = st.tabs(
