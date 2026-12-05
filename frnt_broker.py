@@ -1,14 +1,14 @@
 """
 frnt_broker.py - 分點統計排行榜與分點日況（含八大官股8行庫）前端 HTML/JS 渲染模組
-(自 frontend.py 依邏輯職責拆分，並將八大官股分點日況8子圖標題改為藍色字體、字體大小同統計區間天數，以及於分點日況柱狀圖副Y軸疊加固定基準日長期累積買賣超折線圖並支援近 10/20/60/90 日切換)
-版本: 202612042135
+(自 frontend.py 依邏輯職責拆分，並將八大官股分點日況8子圖標題改為藍色字體、字體大小同統計區間天數，以及於分點日況柱狀圖副Y軸疊加固定基準日長期累積買賣超折線圖並支援近 10/20/60/120/180/240 日切換)
+版本: 202612051630
 """
 
 import json
 import pandas as pd
 
 MODULE_NAME = "frnt_broker"
-MODULE_VERSION = "202612042135"
+MODULE_VERSION = "202612051630"
 
 # 【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
 # 1. 修改目的：於 `.touch-plot-box` 與圖表內層 SVG 文字（`svg,svg text`）加入 `-webkit-touch-callout:none!important` 與 `user-select:none!important`，
@@ -186,8 +186,9 @@ def get_broker_daily_tab_html(
     pure_code: str = None
 ) -> str:
     """
-    【修訂說明 2026-12-04】【修改目的與防呆防錯原因】：
-    1. 修改目的：於「分點日況」統計區間天數下拉選單新增 `近 90 日（含關注交易日）`（與 `10 / 20 / 60 日` 並列），
+    【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
+    1. 修改目的：將「分點日況」統計區間天數下拉選單更新為固定 6 項：
+       `近 10 日` / `近 20 日` / `近 60 日` / `近 120 日` / `近 180 日` / `近 240 日`（移除 `近 90 日`），
        直接共用本地資料庫既有逐日分點明細繪製每日買賣超柱狀圖 ＋ 固定以資料庫首筆有效紀錄日為基準日之長期累積買賣超折線圖。
     2. 防呆防錯原因：維持 `buildAlignedSeries` 固定基準日累計水位與八大官股 8 行庫子圖渲染 100% 不變。
     """
@@ -212,7 +213,9 @@ def get_broker_daily_tab_html(
                     <option value="10">近 10 日（含關注交易日）</option>
                     <option value="20" selected>近 20 日（含關注交易日）</option>
                     <option value="60">近 60 日（含關注交易日）</option>
-                    <option value="90">近 90 日（含關注交易日）</option>
+                    <option value="120">近 120 日（含關注交易日）</option>
+                    <option value="180">近 180 日（含關注交易日）</option>
+                    <option value="240">近 240 日（含關注交易日）</option>
                 </select>
                 <span id="__CID___gov_stk_box" style="display:none;align-items:center;gap:6px;flex-wrap:wrap;">
                     <label for="__CID___gov_stk_sel" style="font-size:12.5px;font-weight:bold;color:#1e3a8a;">關注個股（買超前50／賣超前50）：</label>
