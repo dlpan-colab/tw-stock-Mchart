@@ -1,7 +1,7 @@
 """
 strg_cloud_names.py - 雲端雙向同步、代號格式辨識、中文股名快取與跨裝置輕量趨勢線儲存模組
-(自 storage.py 依邏輯職責拆分，維持既有雲端同步與四層中文股名備援查詢機制，並新增獨立輕量 trend_lines.json 跨裝置同步)
-版本: 202612051700
+(自 storage.py 依邏輯職責拆分，維持既有雲端同步與四層中文股名備援查詢機制，並強化獨立輕量 trend_lines.json 啟動必拉取、退避重試與防空覆蓋保護)
+版本: 202612052355
 """
 
 import os
@@ -13,7 +13,7 @@ import requests
 from bs4 import BeautifulSoup
 
 MODULE_NAME = "strg_cloud_names"
-MODULE_VERSION = "202612051700"
+MODULE_VERSION = "202612052355"
 
 STORAGE_DIR = "."
 HISTORY_FILE = os.path.join(STORAGE_DIR, "stock_history.json")
@@ -24,6 +24,9 @@ TREND_LINES_FILE = os.path.join(STORAGE_DIR, "trend_lines.json")
 # 記錄「雲端確認已有檔案（或查詢逾時無法確認不存在），但 3 次退避重試皆下載失敗」之股票代號集合。
 # 凡在 _CLOUD_PULL_FAILED_CODES 內之標的，嚴禁執行 sync_db_push 反向覆蓋雲端既有完整資料庫。
 _CLOUD_PULL_FAILED_CODES = set()
+
+# 【修訂說明 2026-12-05】記錄本程序是否已成功與雲端確認並同步過 trend_lines.json（容器重建後首次必拉取）
+_TREND_LINES_SYNC_CONFIRMED = False
 
 
 def is_cloud_db_pull_failed(pure_code: str) -> bool:
@@ -79,18 +82,48 @@ def _async_run(func, *args, **kwargs):
     t.start()
 
 
+def _pull_trend_lines_file_safe() -> bool:
+    """
+    【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
+    1. 修改目的：使用 `pull_file_detailed` 執行最多 3 次退避重試自 Google Drive `StockApp` 拉取 `trend_lines.json`，
+       徹底解決 Streamlit Cloud 容器重建後首次連線授權尚未完成或短暫逾時導致未拉回趨勢線的問題。
+    2. 防呆防錯原因：僅在成功下載或明確確認雲端尚無該檔時才將 `_TREND_LINES_SYNC_CONFIRMED` 設為 `True`，
+       避免拉取失敗時誤將本地空狀態當成雲端最新狀態而覆蓋遠端檔案。
+    """
+    global _TREND_LINES_SYNC_CONFIRMED
+    try:
+        from cloud_sync import pull_file_detailed
+        ok, remote_exists_or_unknown = pull_file_detailed(
+            "trend_lines.json", TREND_LINES_FILE, max_retries=3
+        )
+        if ok:
+            _TREND_LINES_SYNC_CONFIRMED = True
+            return True
+        if not remote_exists_or_unknown:
+            _TREND_LINES_SYNC_CONFIRMED = True
+            return True
+        return False
+    except Exception as e:
+        print(f"[CloudSync] TrendLines pull detailed warning: {e}")
+        return False
+
+
 def _do_sync_cloud_pull():
     try:
         from cloud_sync import pull_file
         pull_file("stock_history.json", HISTORY_FILE)
         pull_file("tw_stock_names.json", NAMES_CACHE_FILE)
-        pull_file("trend_lines.json", TREND_LINES_FILE)
+        _pull_trend_lines_file_safe()
     except Exception as e:
         print(f"[CloudSync] Pull warning: {e}")
 
 
 def _sync_cloud_pull():
-    if not os.path.exists(HISTORY_FILE) or not os.path.exists(NAMES_CACHE_FILE):
+    if (
+        not os.path.exists(HISTORY_FILE)
+        or not os.path.exists(NAMES_CACHE_FILE)
+        or not os.path.exists(TREND_LINES_FILE)
+    ):
         _do_sync_cloud_pull()
 
 
@@ -156,16 +189,12 @@ def load_all_trend_lines(force_pull: bool = False) -> dict:
     """
     【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
     1. 修改目的：讀取全市場輕量趨勢線集中檔 `trend_lines.json`（僅約 1～2 KB，結構為 `{"6425": [...], ...}`）；
-       當 `force_pull=True`（如頁面初次載入或跨裝置刷新）或本地尚無該檔時，自 Google Drive `StockApp` 拉取最新小檔，
-       換股時直接讀取本地記憶體／小檔，完全不重抓整顆 `.db` 資料庫。
+       當 `force_pull=True`、本地尚無該檔、或本程序尚未成功確認雲端同步（`not _TREND_LINES_SYNC_CONFIRMED`）時，
+       透過 `_pull_trend_lines_file_safe()` 自 Google Drive `StockApp` 拉取最新小檔。
     2. 防呆防錯原因：若雲端尚無 `trend_lines.json` 或網路暫時異常，安全回傳本地既有字典（或空字典 `{}`）。
     """
-    if force_pull or not os.path.exists(TREND_LINES_FILE):
-        try:
-            from cloud_sync import pull_file
-            pull_file("trend_lines.json", TREND_LINES_FILE)
-        except Exception as e:
-            print(f"[CloudSync] TrendLines pull warning: {e}")
+    if force_pull or not os.path.exists(TREND_LINES_FILE) or not _TREND_LINES_SYNC_CONFIRMED:
+        _pull_trend_lines_file_safe()
 
     try:
         if os.path.exists(TREND_LINES_FILE):
@@ -194,13 +223,28 @@ def save_stock_trend_lines(pure_code: str, lines_list: list) -> bool:
     1. 修改目的：先拉取最新雲端 `trend_lines.json` 合併其他標的紀錄後，更新指定標的 `pure_code` 的趨勢線清單，
        寫入本地並立即同步推送 `trend_lines.json` 至 Google Drive `StockApp`（僅 1～2 KB，耗時極短），
        實現筆電與手機跨裝置即時同步且不影響任何 `.db` 檔案。
-    2. 防呆防錯原因：若更新前後內容完全相同則略過重複上傳；寫入採同步 `push_file` 確保頁面重新整理前已落盤雲端。
+    2. 防呆防錯原因：加入防空覆蓋保護——若雲端拉取失敗（`not _TREND_LINES_SYNC_CONFIRMED` 且雲端可能有舊檔），
+       禁止寫入並推送不完整 `trend_lines.json` 覆蓋其他標的趨勢線；更新前後相同時略過重複上傳。
     """
     code_u = str(pure_code or "").strip().upper()
     if not code_u:
         return False
     norm_lines = _normalize_trend_lines_list(lines_list)
-    all_map = load_all_trend_lines(force_pull=True)
+    pull_ok = _pull_trend_lines_file_safe()
+    if not pull_ok and not os.path.exists(TREND_LINES_FILE):
+        print(f"[CloudSync] Blocked trend_lines push for {code_u} because remote trend_lines.json could not be verified.")
+        return False
+
+    all_map = {}
+    try:
+        if os.path.exists(TREND_LINES_FILE):
+            with open(TREND_LINES_FILE, "r", encoding="utf-8") as f:
+                loaded_obj = json.load(f)
+            if isinstance(loaded_obj, dict):
+                all_map = loaded_obj
+    except Exception:
+        all_map = {}
+
     old_lines = _normalize_trend_lines_list(all_map.get(code_u) if isinstance(all_map.get(code_u), list) else [])
     if old_lines == norm_lines and os.path.exists(TREND_LINES_FILE):
         return True
@@ -393,12 +437,11 @@ def get_stock_chinese_name(pure_code: str) -> str:
                     shortname = quotes[0].get("shortname") or quotes[0].get("longname")
                     if shortname:
                         c_name = shortname.split()[0].replace("\u3000", " ").strip()
-                        if c_name and len(c_name) <= 12:
+                        if c_name and c_name != pure_code and not c_name.upper().startswith(pure_code):
                             _save_name_cache(pure_code, c_name)
                             return c_name
     except Exception:
         pass
 
     return pure_code
-
 ## EOF strg_cloud_names.py
