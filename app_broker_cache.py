@@ -1,7 +1,7 @@
 """
 app_broker_cache.py - 個股分點與大盤八大官股快取組裝模組
-(自 app.py 依邏輯職責拆分，開放歷史關注交易日補抓與顯示近 10/20/60/120/180/240 日個股分點逐日明細，並支援依指定基準日與交易日數逐日增補分點統計與分點日況，以及計算自資料庫首筆起算之固定基準日長期累積買賣超序列與指定分點近240日序列)
-版本: 202612052205
+(自 app.py 依邏輯職責拆分，開放歷史關注交易日補抓與顯示近 10/20/60/120/180/240 日個股分點逐日明細，並支援依指定基準日與交易日數逐日增補分點統計與分點日況，以及計算自資料庫首筆起算之固定基準日長期累積買賣超序列與當前關注日指定分點近240日序列)
+版本: 202612052225
 """
 
 import sqlite3
@@ -21,7 +21,7 @@ from data_fetcher import (
 )
 
 MODULE_NAME = "app_broker_cache"
-MODULE_VERSION = "202612052205"
+MODULE_VERSION = "202612052225"
 
 BROKER_DAILY_WINDOWS = (10, 20, 60, 120, 180, 240)
 
@@ -64,7 +64,7 @@ def _load_all_broker_daily_maps(storage: StockChipStorage) -> tuple:
     【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
     1. 修改目的：一次性讀取本地 SQLite `broker_daily_trades` 全歷史逐日買賣超明細，
        同時建立 `daily_maps`（`{broker_name: {trade_date: net_sheets}}`）與 `cum_maps`（自資料庫首筆有效紀錄日起算之固定基準日累積買賣超），
-       供動態組裝近 10/20/60/120/180/240 日前 5 大買超／賣超分點與指定分點近 240 日每日柱狀圖與固定基準日累積折線（零額外網路請求）。
+       供動態組裝近 10/20/60/120/180/240 日前 5 大買超／賣超分點與當前關注日指定分點近 240 日每日柱狀圖與固定基準日累積折線（零額外網路請求）。
     2. 防呆防錯原因：僅查詢本地已存在之 SQLite，遇空表或異常安全回傳空字典。
     """
     try:
@@ -193,9 +193,9 @@ def _build_custom_broker_240d_list(
 ) -> list:
     """
     【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
-    1. 修改目的：供「📈 分點日況 → 指定分點下拉選單」使用，彙整資料庫中所有在近 240 個交易日內有進出紀錄的分點
+    1. 修改目的：僅針對當前關注交易日 `end_date_str` 組裝「📈 分點日況 → 指定分點下拉選單」資料，彙整資料庫中所有在近 240 個交易日內有進出紀錄的分點
        （依近 240 日買賣超絕對值由大到小排序），回傳各分點近 240 日逐日買賣超柱狀陣列（`nets`）與自資料庫首筆起算之長期累積庫存折線（`cum_nets`）。
-    2. 防呆防錯原因：全數讀取本地已快取字典，不產生額外資料庫或網路查詢；若無資料則安全回傳空陣列。
+    2. 防呆防錯原因：只對單一關注交易日組裝，不對全歷史每日重複打包，大幅節省記憶體並防止 Streamlit Cloud OOM 崩潰。
     """
     if not win_dates_240 or not daily_maps:
         return []
@@ -322,8 +322,8 @@ def get_cached_broker_payload(
     【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
     1. 修改目的：
        - 直接共用本地 SQLite `broker_daily_trades` 全歷史明細，同步組裝 `w10`、`w20`、`w60`、`w120`、`w180`、`w240`
-         買超／賣超前 5 名分點以及 `custom_broker_240d_list`（供分點日況下拉選單選取任一分點顯示近 240 日柱狀圖與長期累積折線）。
-    2. 防呆防錯原因：維持大盤無資料日不以他日替補（選項 1）與個股強制重抓逐日增補機制 100% 不變。
+         買超／賣超前 5 名分點，並**僅針對當前關注交易日 `end_date_str`（單一交易日）**組裝 `custom_broker_240d_list`。
+    2. 防呆防錯原因：避免對全歷史所有交易日重複建立全市場分點 240 日序列，防止 Streamlit Cloud 記憶體超限（OOM）。
     """
     code = str(stock_id).strip().upper()
     is_gov_idx = is_tw_index_with_gov_brokers(code)
@@ -412,12 +412,16 @@ def get_cached_broker_payload(
     all_focus_series = storage.load_all_broker_focus_daily_series()
     all_broker_daily_maps, all_broker_cum_maps = _load_all_broker_daily_maps(storage)
 
-    def attach_focus_series_to_bundle(bundle: dict, target_date_str: str) -> dict:
+    def attach_focus_series_to_bundle(
+        bundle: dict,
+        target_date_str: str,
+        include_custom_240d: bool = False
+    ) -> dict:
         focus_day_obj = all_focus_series.get(target_date_str, {})
         t_pos = date_to_idx_map.get(str(target_date_str)[:10])
 
-        # 為「指定分點下拉選單」建立近 240 日所有分點逐日買賣超與固定基準日長期累積折線清單
-        if t_pos is not None and all_broker_daily_maps:
+        # 【修訂說明 2026-12-05】僅針對當前關注交易日 end_date_str（單一交易日）組裝 custom_broker_240d_list，避免記憶體暴增
+        if include_custom_240d and t_pos is not None and all_broker_daily_maps:
             w240_start = max(0, t_pos - 240 + 1)
             win_dts_240 = [str(trade_dates_tuple[k])[:10] for k in range(w240_start, t_pos + 1)]
             bundle["custom_broker_240d_list"] = _build_custom_broker_240d_list(
@@ -500,7 +504,11 @@ def get_cached_broker_payload(
     all_stored_ranks = storage.load_all_broker_range_ranks()
     by_date_map = {}
     for hist_date_str, hist_bundle in all_stored_ranks.items():
-        by_date_map[hist_date_str] = attach_focus_series_to_bundle(dict(hist_bundle), hist_date_str)
+        by_date_map[hist_date_str] = attach_focus_series_to_bundle(
+            dict(hist_bundle),
+            hist_date_str,
+            include_custom_240d=(hist_date_str == end_date_str)
+        )
 
     # 若為「強制重抓模式」但使用者未勾選分點（broker_force_days <= 0），直接沿用既有分點資料
     if force_refresh and not eff_force:
@@ -589,7 +597,11 @@ def get_cached_broker_payload(
         all_focus_series = storage.load_all_broker_focus_daily_series()
         all_broker_daily_maps, all_broker_cum_maps = _load_all_broker_daily_maps(storage)
         for dt_k in list(by_date_map.keys()):
-            by_date_map[dt_k] = attach_focus_series_to_bundle(dict(by_date_map[dt_k]), dt_k)
+            by_date_map[dt_k] = attach_focus_series_to_bundle(
+                dict(by_date_map[dt_k]),
+                dt_k,
+                include_custom_240d=(dt_k == end_date_str)
+            )
 
         if end_date_str in by_date_map and _has_valid_win(by_date_map[end_date_str], 1):
             return {"by_date": by_date_map}
@@ -688,7 +700,11 @@ def get_cached_broker_payload(
     if has_any_data:
         all_focus_series = storage.load_all_broker_focus_daily_series()
         all_broker_daily_maps, all_broker_cum_maps = _load_all_broker_daily_maps(storage)
-        by_date_map[end_date_str] = attach_focus_series_to_bundle(new_bundle, end_date_str)
+        by_date_map[end_date_str] = attach_focus_series_to_bundle(
+            new_bundle,
+            end_date_str,
+            include_custom_240d=True
+        )
 
     return {"by_date": by_date_map}
 
