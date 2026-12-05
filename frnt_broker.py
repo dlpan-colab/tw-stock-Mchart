@@ -1,14 +1,14 @@
 """
 frnt_broker.py - 分點統計排行榜與分點日況（含八大官股8行庫）前端 HTML/JS 渲染模組
-(自 frontend.py 依邏輯職責拆分，並將八大官股分點日況8子圖標題改為藍色字體、字體大小同統計區間天數，以及於分點日況柱狀圖副Y軸疊加固定基準日長期累積買賣超折線圖並支援近 10/20/60/120/180/240 日切換，且各分點柱狀圖標籤字體放大1號)
-版本: 202612052150
+(自 frontend.py 依邏輯職責拆分，並將八大官股分點日況8子圖標題改為藍色字體、字體大小同統計區間天數，以及於分點日況柱狀圖副Y軸疊加固定基準日長期累積買賣超折線圖並支援近 10/20/60/120/180/240 日切換、各分點柱狀圖標籤字體放大1號，以及新增指定分點下拉查詢近240日每日買賣超柱狀圖及累積折線圖)
+版本: 202612052215
 """
 
 import json
 import pandas as pd
 
 MODULE_NAME = "frnt_broker"
-MODULE_VERSION = "202612052150"
+MODULE_VERSION = "202612052215"
 
 # 【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
 # 1. 修改目的：於 `.touch-plot-box` 與圖表內層 SVG 文字（`svg,svg text`）加入 `-webkit-touch-callout:none!important` 與 `user-select:none!important`，
@@ -40,6 +40,7 @@ BROKER_SHARED_CSS = """<style>
 .b-tbl th:nth-child(1),.b-tbl td:nth-child(1),.b-tbl th:nth-child(2),.b-tbl td:nth-child(2){text-align:left}
 .gov-badge{display:inline-block;background:#fef3c7;color:#92400e;font-size:10px;padding:0 3px;border-radius:3px;margin-left:3px;border:1px solid #f59e0b}
 .b-bar{width:100%;max-width:100%;box-sizing:border-box;overflow:hidden;height:190px;border:1px solid #e2e8f0;border-radius:4px;margin-bottom:6px;background:#fff;pointer-events:none!important;touch-action:pan-y!important;user-select:none!important;-webkit-user-select:none!important}
+.b-bar-custom{width:100%;max-width:100%;box-sizing:border-box;overflow:hidden;height:215px;border:1.5px solid #93c5fd;border-radius:5px;margin-bottom:8px;background:#fff;pointer-events:none!important;touch-action:pan-y!important;user-select:none!important;-webkit-user-select:none!important}
 </style>"""
 
 
@@ -187,8 +188,12 @@ def get_broker_daily_tab_html(
 ) -> str:
     """
     【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
-    1. 修改目的：將分點日況柱狀圖各分點標籤字體放大 1 號（`size: 11` -> `size: 12`，八大官股各行庫柱狀圖標籤 `size: 12.0` -> `size: 13.0`）。
-    2. 防呆防錯原因：維持 `buildAlignedSeries` 固定基準日累計水位、統計區間下拉 6 項與八大官股 8 行庫子圖渲染 100% 不變。
+    1. 修改目的：
+       - 於「📈 分點日況」工具列新增「指定分點查詢（近 240 日）：」下拉選單，選取任一分點時，
+         於上方獨立繪製該分點完整的近 240 日每日買賣超柱狀圖（紅買綠賣）＋長期累積買賣超折線圖（藍線）。
+       - 維持分點柱狀圖各分點標籤字體放大 1 號（`size: 12`，八大官股 `size: 13.0`）與原有統計區間前 5 名圖表不變。
+    2. 防呆防錯原因：以 `lastSelectedCustomBroker` 記憶使用者選定分點名稱，切換統計區間天數或關注交易日時不重置；
+       未選取分點時自動隱藏獨立圖表區塊，不佔用畫面高度。
     """
     n_pts = len(df)
     resolved_end = end_idx if end_idx is not None else (initial_end_idx if initial_end_idx is not None else (n_pts - 1))
@@ -215,10 +220,18 @@ def get_broker_daily_tab_html(
                     <option value="180">近 180 日（含關注交易日）</option>
                     <option value="240">近 240 日（含關注交易日）</option>
                 </select>
+                <span id="__CID___custom_brk_box" style="display:none;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <label for="__CID___custom_brk_sel" style="font-size:12.5px;font-weight:bold;color:#1d4ed8;">指定分點查詢（近 240 日）：</label>
+                    <select id="__CID___custom_brk_sel" style="padding:4px 8px;font-size:13px;border-radius:4px;border:1.5px solid #2563eb;font-weight:bold;color:#0f172a;background:#eff6ff;min-width:210px;"></select>
+                </span>
                 <span id="__CID___gov_stk_box" style="display:none;align-items:center;gap:6px;flex-wrap:wrap;">
                     <label for="__CID___gov_stk_sel" style="font-size:12.5px;font-weight:bold;color:#1e3a8a;">關注個股（買超前50／賣超前50）：</label>
                     <select id="__CID___gov_stk_sel" style="padding:4px 8px;font-size:13px;border-radius:4px;border:1.5px solid #2563eb;font-weight:bold;color:#0f172a;background:#eff6ff;min-width:210px;"></select>
                 </span>
+            </div>
+            <div id="__CID___custom_brk_wrap" style="display:none;margin-bottom:8px;">
+                <div style="font-size:12px;font-weight:bold;color:#1d4ed8;margin-bottom:4px;">🔍 指定分點近 240 日逐日買賣超柱狀圖 ＋ 長期累積庫存折線</div>
+                <div id="__CID___custom_brk_chart" class="b-bar-custom"></div>
             </div>
             <div id="__CID___b_warn" style="font-size:12px;color:#d97706;background:#fffbeb;padding:6px 8px;border-radius:4px;border:1px solid #fde68a;margin-bottom:8px;display:none;"></div>
             <div id="__CID___b_bars"></div>
@@ -229,10 +242,14 @@ def get_broker_daily_tab_html(
     var cfg={responsive:true,staticPlot:true,displayModeBar:false,scrollZoom:false,doubleClick:false};
     var rootEl=document.getElementById('__CID___broker_daily_root'),hdrEl=document.getElementById('__CID___d_hdr'),cardTitleEl=document.getElementById('__CID___d_card_title');
     var selEl=document.getElementById('__CID___b_sel'),govBoxEl=document.getElementById('__CID___gov_stk_box'),govSelEl=document.getElementById('__CID___gov_stk_sel');
+    var customBoxEl=document.getElementById('__CID___custom_brk_box'),customSelEl=document.getElementById('__CID___custom_brk_sel');
+    var customWrapEl=document.getElementById('__CID___custom_brk_wrap'),customChartEl=document.getElementById('__CID___custom_brk_chart');
     var warnEl=document.getElementById('__CID___b_warn'),barsEl=document.getElementById('__CID___b_bars');
-    var lastRenderedW=0,hasRenderedOnce=false,resizeTimer=null,lastSelectedGovStock='';
+    var lastRenderedW=0,hasRenderedOnce=false,resizeTimer=null,lastSelectedGovStock='',lastSelectedCustomBroker='';
     if(isGovIdx){if(cardTitleEl)cardTitleEl.textContent=titlePrefix+'買賣超前50大個股 — 選定個股 8 家官股行庫每日買賣超柱狀圖 ＋ 累積折線（單位：'+unitLbl+'）';
         if(govBoxEl)govBoxEl.style.display='inline-flex';
+    }else if(!isIndex){
+        if(customBoxEl)customBoxEl.style.display='inline-flex';
     }
     function getVisibleW(){if(!rootEl)return 0;
         var w=Math.floor(rootEl.getBoundingClientRect().width||rootEl.offsetWidth||document.documentElement.clientWidth||0);
@@ -264,6 +281,64 @@ def get_broker_daily_tab_html(
             cumVals.push(lastCum);
         }
         return{yVals:yVals,cumVals:cumVals,latestCum:lastCum};
+    }
+    function rebuildCustomBrokerOptions(dayObj){if(!customSelEl)return '';
+        var list=(dayObj&&Array.isArray(dayObj.custom_broker_240d_list))?dayObj.custom_broker_240d_list:[];
+        var seen={};
+        customSelEl.innerHTML='';
+        var defOp=document.createElement('option');
+        defOp.value='';
+        defOp.textContent=list.length>0?'-- 請選擇分點檢視近 240 日明細 ('+list.length+'家) --':'-- 尚無分點明細資料 --';
+        customSelEl.appendChild(defOp);
+        for(var i=0;i<list.length;i++){var item=list[i];
+            if(!item||!item.name)continue;
+            var nm=String(item.name).trim();
+            if(!nm||seen[nm])continue;
+            seen[nm]=true;
+            var op=document.createElement('option');
+            op.value=nm;
+            op.textContent=(i+1)+'. '+nm+' (近240日: '+fmtSignedNet(item.total_net)+'張)';
+            customSelEl.appendChild(op);
+        }
+        var chosen=(lastSelectedCustomBroker&&seen[lastSelectedCustomBroker])?lastSelectedCustomBroker:'';
+        customSelEl.value=chosen;
+        lastSelectedCustomBroker=chosen;
+        return chosen;
+    }
+    function renderCustomBroker240d(dayObj,curW){if(!customWrapEl||!customChartEl)return;
+        var selBrk=rebuildCustomBrokerOptions(dayObj);
+        if(!selBrk){customWrapEl.style.display='none';
+            return;
+        }
+        var list=(dayObj&&Array.isArray(dayObj.custom_broker_240d_list))?dayObj.custom_broker_240d_list:[];
+        var targetItem=null;
+        for(var i=0;i<list.length;i++){if(list[i]&&String(list[i].name||'').trim()===selBrk){targetItem=list[i];break;}
+        }
+        if(!targetItem||!Array.isArray(targetItem.dates)||targetItem.dates.length===0){customWrapEl.style.display='none';
+            return;
+        }
+        customWrapEl.style.display='block';
+        if(typeof Plotly==='undefined')return;
+        var boxW=Math.floor(customChartEl.getBoundingClientRect().width||customChartEl.clientWidth||0);
+        if(boxW<=0){boxW=Math.max(280,curW-18);}
+        var axis240=targetItem.dates;
+        var aligned=buildAlignedSeries(targetItem,axis240);
+        var yVals=aligned.yVals,cumVals=aligned.cumVals;
+        var cols=yVals.map(function(v){return v>=0?'#eb4d4b':'#2ecc71';});
+        var step240=Math.max(1,Math.ceil(axis240.length/6)),tVals240=[],tTexts240=[];
+        for(var t=0;t<axis240.length;t+=step240){tVals240.push(axis240[t]);tTexts240.push(axis240[t].slice(5));}
+        var totStr=fmtSignedNet(targetItem.total_net);
+        var cumStr=fmtSignedNet(aligned.latestCum);
+        var trBar={x:axis240,y:yVals,type:'bar',marker:{color:cols},hoverinfo:'skip',yaxis:'y'};
+        var trLine={x:axis240,y:cumVals,type:'scatter',mode:'lines+markers',line:{color:'#1d4ed8',width:1.8},marker:{size:3.2,color:'#1d4ed8'},hoverinfo:'skip',yaxis:'y2'};
+        var lay={width:boxW,height:210,autosize:false,
+            title:{text:'<b>'+targetItem.name+' — 近 240 日 (區間:'+totStr+'｜累積:'+cumStr+'張)</b>',font:{size:12.5,color:'#1d4ed8'},x:0.015,xanchor:'left'},
+            margin:{l:48,r:48,t:30,b:24},template:'plotly_white',showlegend:false,hovermode:false,dragmode:false,
+            xaxis:{type:'category',categoryorder:'array',categoryarray:axis240,range:[-0.5,axis240.length-0.5],fixedrange:true,showgrid:false,tickmode:'array',tickvals:tVals240,ticktext:tTexts240,tickfont:{size:10}},
+            yaxis:{fixedrange:true,zeroline:true,zerolinecolor:'#94a3b8',zerolinewidth:1,tickfont:{size:9.5},title:{text:'單日',font:{size:9.5}}},
+            yaxis2:{overlaying:'y',side:'right',fixedrange:true,showgrid:false,zeroline:false,tickfont:{size:9.5,color:'#1d4ed8'},title:{text:'累積',font:{size:9.5,color:'#1d4ed8'}}}
+        };
+        Plotly.newPlot(customChartEl,[trBar,trLine],lay,cfg);
     }
     function rebuildGovStockOptions(wObj){if(!govSelEl)return '';
         var buyRows=(wObj&&Array.isArray(wObj.buy))?wObj.buy.slice(0,50):[];
@@ -339,8 +414,10 @@ def get_broker_daily_tab_html(
         if(curW<=0&&!forceDraw){return;}
         lastRenderedW=curW;
         hasRenderedOnce=true;
-        if(isIndex){if(warnEl)warnEl.style.display='none';barsEl.innerHTML='<div style="color:#94a3b8;font-size:12px;padding:8px;">海外市場指數無單一券商分點逐日明細資料。</div>';pushH();return;}
+        if(isIndex){if(warnEl)warnEl.style.display='none';if(customWrapEl)customWrapEl.style.display='none';barsEl.innerHTML='<div style="color:#94a3b8;font-size:12px;padding:8px;">海外市場指數無單一券商分點逐日明細資料。</div>';pushH();return;}
         if(!dayObj){if(govSelEl)govSelEl.innerHTML='';
+            if(customSelEl)customSelEl.innerHTML='';
+            if(customWrapEl)customWrapEl.style.display='none';
             if(warnEl){warnEl.textContent='尚無 '+dStr+' 之'+titlePrefix+'逐日明細資料。';warnEl.style.display='block';}
             barsEl.innerHTML='';pushH();return;
         }
@@ -349,9 +426,11 @@ def get_broker_daily_tab_html(
         var step=Math.max(1,Math.ceil(axisDates.length/5)),tVals=[],tTexts=[];
         for(var t=0;t<axisDates.length;t+=step){tVals.push(axisDates[t]);tTexts.push(axisDates[t].slice(5));}
         var wObj=dayObj['w'+win]||{};
-        if(isGovIdx){renderGov8Banks(wObj,axisDates,tVals,tTexts,curW);
+        if(isGovIdx){if(customWrapEl)customWrapEl.style.display='none';
+            renderGov8Banks(wObj,axisDates,tVals,tTexts,curW);
             return;
         }
+        renderCustomBroker240d(dayObj,curW);
         var bSer=wObj.top5_buy_series||[],sSer=wObj.top5_sell_series||[];
         if(!hasValidSeries(bSer)&&!hasValidSeries(sSer)){if(warnEl){warnEl.textContent='尚無 '+dStr+' 近 '+nWin+' 日逐日進出明細（資料庫累積交易日尚不足，可於「⚙️ 參數設定 → 全市場個股分點統計與日況批次維護」增補後檢視）。';warnEl.style.display='block';}
             barsEl.innerHTML='';pushH();return;
@@ -387,6 +466,7 @@ def get_broker_daily_tab_html(
     }
     if(selEl)selEl.addEventListener('change',function(){renderBars(true,true);});
     if(govSelEl)govSelEl.addEventListener('change',function(){lastSelectedGovStock=govSelEl.value||'';renderBars(true,true);});
+    if(customSelEl)customSelEl.addEventListener('change',function(){lastSelectedCustomBroker=customSelEl.value||'';renderCustomBroker240d((payload.by_date&&payload.by_date[dates[curIdx]||''])||null,getVisibleW());setTimeout(pushH,60);});
     window.addEventListener('message',function(ev){var msg=ev.data||{};if(msg.type==='MCHART_SYNC_FOCUS'&&msg.idx>=0){curIdx=msg.idx;renderBars(false,true);}});
     if(typeof IntersectionObserver!=='undefined'&&rootEl){new IntersectionObserver(function(entries){for(var i=0;i<entries.length;i++){if(entries[i].isIntersecting){var wNow=getVisibleW();if(wNow>0&&(!hasRenderedOnce||Math.abs(wNow-lastRenderedW)>20)){renderBars(true,true);}}}},{threshold:0.05}).observe(rootEl);
     }
