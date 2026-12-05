@@ -1,14 +1,14 @@
 """
 frnt_broker.py - 分點統計排行榜與分點日況（含八大官股8行庫）前端 HTML/JS 渲染模組
-(自 frontend.py 依邏輯職責拆分，並將八大官股分點日況8子圖標題改為藍色字體、字體大小同統計區間天數，以及於分點日況柱狀圖副Y軸疊加固定基準日長期累積買賣超折線圖並支援近 10/20/60/120/180/240 日切換、各分點柱狀圖標籤字體放大1號，以及新增指定分點下拉查詢近240日每日買賣超柱狀圖及累積折線圖)
-版本: 202612052215
+(自 frontend.py 依邏輯職責拆分，並將八大官股分點日況8子圖標題改為藍色字體、字體大小同統計區間天數，以及於分點日況柱狀圖副Y軸疊加固定基準日長期累積買賣超折線圖並支援近 10/20/60/120/180/240 日切換、各分點柱狀圖標籤字體放大1號，以及新增指定分點下拉查詢近240日每日買賣超柱狀圖及累積折線圖並依買超由大到小、再賣超由大到小排序)
+版本: 202612052235
 """
 
 import json
 import pandas as pd
 
 MODULE_NAME = "frnt_broker"
-MODULE_VERSION = "202612052215"
+MODULE_VERSION = "202612052235"
 
 # 【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
 # 1. 修改目的：於 `.touch-plot-box` 與圖表內層 SVG 文字（`svg,svg text`）加入 `-webkit-touch-callout:none!important` 與 `user-select:none!important`，
@@ -189,9 +189,9 @@ def get_broker_daily_tab_html(
     """
     【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
     1. 修改目的：
-       - 於「📈 分點日況」工具列新增「指定分點查詢（近 240 日）：」下拉選單，選取任一分點時，
-         於上方獨立繪製該分點完整的近 240 日每日買賣超柱狀圖（紅買綠賣）＋長期累積買賣超折線圖（藍線）。
-       - 維持分點柱狀圖各分點標籤字體放大 1 號（`size: 12`，八大官股 `size: 13.0`）與原有統計區間前 5 名圖表不變。
+       - 將「指定分點查詢（近 240 日）：」下拉選單改為「方式 B」秩序排序：先列買超由大到小（`[買超#1] ... (+XXX張)`），
+         再列賣超由大到小（`[賣超#1] ... (-XXX張)`），最後為買賣超持平（`[持平#1] ... (0張)`）。
+       - 維持選取任一分點於上方獨立繪製該分點近 240 日每日買賣超柱狀圖＋長期累積買賣超折線圖、柱狀圖標籤字體放大 1 號與原有前 5 名圖表不變。
     2. 防呆防錯原因：以 `lastSelectedCustomBroker` 記憶使用者選定分點名稱，切換統計區間天數或關注交易日時不重置；
        未選取分點時自動隱藏獨立圖表區塊，不佔用畫面高度。
     """
@@ -282,23 +282,45 @@ def get_broker_daily_tab_html(
         }
         return{yVals:yVals,cumVals:cumVals,latestCum:lastCum};
     }
+    // 【修訂說明 2026-12-05】方式 B 排序：先列買超由大到小（[買超#1] ...），再列賣超由大到小（[賣超#1] ...），最後列持平
     function rebuildCustomBrokerOptions(dayObj){if(!customSelEl)return '';
         var list=(dayObj&&Array.isArray(dayObj.custom_broker_240d_list))?dayObj.custom_broker_240d_list:[];
-        var seen={};
-        customSelEl.innerHTML='';
-        var defOp=document.createElement('option');
-        defOp.value='';
-        defOp.textContent=list.length>0?'-- 請選擇分點檢視近 240 日明細 ('+list.length+'家) --':'-- 尚無分點明細資料 --';
-        customSelEl.appendChild(defOp);
+        var seen={},buyList=[],sellList=[],flatList=[];
         for(var i=0;i<list.length;i++){var item=list[i];
             if(!item||!item.name)continue;
             var nm=String(item.name).trim();
             if(!nm||seen[nm])continue;
             seen[nm]=true;
-            var op=document.createElement('option');
-            op.value=nm;
-            op.textContent=(i+1)+'. '+nm+' (近240日: '+fmtSignedNet(item.total_net)+'張)';
-            customSelEl.appendChild(op);
+            var tot=Number(item.total_net)||0;
+            if(tot>0)buyList.push(item);
+            else if(tot<0)sellList.push(item);
+            else flatList.push(item);
+        }
+        buyList.sort(function(a,b){return (Number(b.total_net)||0)-(Number(a.total_net)||0);});
+        sellList.sort(function(a,b){return (Number(a.total_net)||0)-(Number(b.total_net)||0);});
+        var totalCnt=buyList.length+sellList.length+flatList.length;
+        customSelEl.innerHTML='';
+        var defOp=document.createElement('option');
+        defOp.value='';
+        defOp.textContent=totalCnt>0?'-- 請選擇分點檢視近 240 日明細 ('+totalCnt+'家：買超'+buyList.length+' / 賣超'+sellList.length+') --':'-- 尚無分點明細資料 --';
+        customSelEl.appendChild(defOp);
+        for(var bIdx=0;bIdx<buyList.length;bIdx++){var bItem=buyList[bIdx],bNm=String(bItem.name).trim();
+            var opB=document.createElement('option');
+            opB.value=bNm;
+            opB.textContent='[買超#'+(bIdx+1)+'] '+bNm+' ('+fmtSignedNet(bItem.total_net)+'張)';
+            customSelEl.appendChild(opB);
+        }
+        for(var sIdx=0;sIdx<sellList.length;sIdx++){var sItem=sellList[sIdx],sNm=String(sItem.name).trim();
+            var opS=document.createElement('option');
+            opS.value=sNm;
+            opS.textContent='[賣超#'+(sIdx+1)+'] '+sNm+' ('+fmtSignedNet(sItem.total_net)+'張)';
+            customSelEl.appendChild(opS);
+        }
+        for(var fIdx=0;fIdx<flatList.length;fIdx++){var fItem=flatList[fIdx],fNm=String(fItem.name).trim();
+            var opF=document.createElement('option');
+            opF.value=fNm;
+            opF.textContent='[持平#'+(fIdx+1)+'] '+fNm+' (0張)';
+            customSelEl.appendChild(opF);
         }
         var chosen=(lastSelectedCustomBroker&&seen[lastSelectedCustomBroker])?lastSelectedCustomBroker:'';
         customSelEl.value=chosen;
