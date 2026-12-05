@@ -1,7 +1,7 @@
 """
 chrt_chip.py - Plotly 籌碼頁籤副圖建置模組
-(自 chart_builder.py 依邏輯職責拆分，維持既有大盤/櫃買6列三大法人及八大官股/資券/融資金額副圖與個股6列法人資券大戶副圖機制，副圖長標題改雙行顯示杜絕裁切、字體與資訊條同為12px且文字顏色與折線圖顏色一致)
-版本: 202611302240
+(自 chart_builder.py 依邏輯職責拆分，維持既有大盤/櫃買6列三大法人及八大官股/資券/融資金額副圖與個股6列法人資券大戶副圖機制，副圖標籤改為水平置中且字體放大一號至13px)
+版本: 202612052145
 """
 
 from typing import Optional, List
@@ -10,7 +10,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 MODULE_NAME = "chrt_chip"
-MODULE_VERSION = "202611302240"
+MODULE_VERSION = "202612052145"
 
 
 def build_chip_figure(
@@ -28,10 +28,10 @@ def build_chip_figure(
     is_mobile: bool,
 ) -> go.Figure:
     """
-    【修訂說明 2026-11-30】【修改目的與防呆防錯原因】：
-    1. 修改目的：比照券商 APP 收窄手機版（`is_mobile=True`）籌碼副圖左右留白，由 `l=80, r=15` 調整為
-       `l=44, r=4`（手機 Y 軸刻度字體 `10px`），使大盤／櫃買與個股籌碼副圖與主圖 K 線 X 軸上下完全對齊。
-    2. 防呆防錯原因：桌機版維持 `l=80, r=15`，雙次軸結構（`y`～`y9`）、維持率線型與雙行靠右彩色標題完整保留。
+    【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
+    1. 修改目的：將籌碼副圖各子圖標籤由靠右（`x=0.994, xanchor='right', align='right'`）改為水平置中
+       （`x=0.5, xanchor='center', align='center'`），並將標籤字體放大一號（`size=12` -> `size=13`）。
+    2. 防呆防錯原因：桌機與手機版邊界、雙次軸結構（`y`～`y9`）、維持率線型與彩色標題文字 100% 完整保留。
     """
     m_colors = ['#eb4d4b' if val >= 0 else '#2ecc71' for val in df['Margin_Diff'].fillna(0)]
     s_colors = ['#f1c40f' if val >= 0 else '#3498db' for val in df['Short_Diff'].fillna(0)]
@@ -383,17 +383,18 @@ def build_chip_figure(
             ('y8 domain', f'≥{major2_thresh}'),
         ]
 
+    # 【修訂說明 2026-12-05】改為水平置中（x=0.5, xanchor='center', align='center'）且字體放大一號（size=13）
     for y_ref_str, lbl_c in chip_pane_labels:
         fig_chip.add_annotation(
-            x=0.994,
+            x=0.5,
             y=0.98,
             xref='paper',
             yref=y_ref_str,
-            xanchor='right',
+            xanchor='center',
             yanchor='top',
-            align='right',
+            align='center',
             text=f'<b>{lbl_c}</b>',
-            font=dict(size=12, color='#1e293b'),
+            font=dict(size=13, color='#1e293b'),
             bgcolor='rgba(255,255,255,0.82)',
             borderpad=2,
             showarrow=False,
