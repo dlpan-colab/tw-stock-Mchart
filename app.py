@@ -1,7 +1,7 @@
 """
 app.py - 主應用程式介面與生命週期控制（三主頁籤路由總入口） 
-(依邏輯職責拆分為 app_broker_cache.py、app_dashboard.py、app_settings.py、app_market_batch_maint.py、app_stock_view.py 與本主入口，維持三主頁籤架構)
-版本: 202611262030
+(依邏輯職責拆分為 app_broker_cache.py、app_dashboard.py、app_settings.py、app_market_batch_maint.py、app_stock_view.py 與本主入口，維持三主頁籤架構，並將初始顯示 K 線根數預設為 40)
+版本: 202612052135
 """
 
 import os
@@ -9,7 +9,7 @@ import re
 import streamlit as st
 
 MODULE_NAME = "app"
-MODULE_VERSION = "202611262030"
+MODULE_VERSION = "202612052135"
 
 
 # 【修訂說明 2026-11-26】【修改目的與防呆防錯原因】：
@@ -397,7 +397,8 @@ if "stock_id" not in st.session_state:
 if "period" not in st.session_state:
     st.session_state.period = "1y"
 if "disp_days" not in st.session_state:
-    st.session_state.disp_days = 30
+    # 【修訂說明 2026-12-05】將初始顯示 K 線根數由 30 修訂為 40
+    st.session_state.disp_days = 40
 if "is_mobile_mode" not in st.session_state:
     st.session_state.is_mobile_mode = True
 if "use_target_date" not in st.session_state:
