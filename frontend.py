@@ -1,14 +1,14 @@
 """
 frontend.py - 前端 HTML/CSS 渲染模組（主圖、指標、環境指標、籌碼與分點總入口）
-(依邏輯職責拆分為 frnt_broker.py、frnt_env_chip.py 與本主圖/指標渲染總入口，維持 100% 向後相容匯出，並支援 K 線圖任選 2 日高/低點畫黑色延伸直線、左右鍵/觸控點選、穿透頭底標註與跨裝置雲端同步儲存)
-版本: 202612051648
+(依邏輯職責拆分為 frnt_broker.py、frnt_env_chip.py 與本主圖/指標渲染總入口，維持 100% 向後相容匯出，並支援 K 線圖任選 2 日高/低點畫黑色延伸直線、左右鍵/觸控點選、穿透頭底標註與無跨域阻擋之跨裝置輕量雲端同步)
+版本: 202612051705
 """
 
 import json
 import pandas as pd
 
 MODULE_NAME = "frontend"
-MODULE_VERSION = "202612051648"
+MODULE_VERSION = "202612051705"
 
 from frnt_broker import (
     COMMON_CSS,
@@ -38,7 +38,7 @@ function scheduleBlurParentInputs(){blurParentInputs();setTimeout(blurParentInpu
 """
 
 
-def get_legend_html(version_tag: str = "202612051648") -> str:
+def get_legend_html(version_tag: str = "202612051705") -> str:
     """
     【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
     1. 修改目的：依需求縮減頂部圖例區塊，僅保留 `📌 圖例說明： ▲ 周轉≥10% ｜ ▼ 周轉≥20%` 單行顯示，
@@ -63,15 +63,17 @@ def get_top_chart_html(
     initial_end_idx: int = None,
     weather_payload: dict = None,
     initial_trend_lines: list = None,
+    cloud_trend_ready: bool = False,
 ) -> str:
     """
     【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
     1. 修改目的：
-       - 新增 `initial_trend_lines` 接收 SQLite／雲端資料庫已儲存的趨勢線清單（筆電與手機共用），
-         並於新增或刪除趨勢線時同步透過父視窗查詢參數 `tl_sync` 回傳後端寫入資料庫與 Google Drive `StockApp`。
-       - 若雲端資料庫尚無該股趨勢線、但瀏覽器 `localStorage` 存有舊線，自動上傳遷移至雲端一次。
+       - 捨棄會被 Streamlit Cloud `*.streamlitusercontent.com` 沙盒跨域擋掉的 `window.parent.location.assign`，
+         改透過標準 `window.parent.postMessage({type:'MCHART_TRENDLINES_SYNC', ...}, '*')` 與隱藏輸入框同步橋接，
+         於新增或刪除趨勢線時即時送達 Python 後端寫入輕量 `trend_lines.json` 並推送至 Google Drive `StockApp`。
+       - 以 `cloud_trend_ready` 區分雲端是否已同步完成，支援刪除全部趨勢線（空陣列 `[]`）跨裝置同步清除。
     2. 防呆防錯原因：
-       - `initial_trend_lines` 預設為 `None`，向下相容所有舊呼叫；跨 frame 操作均包覆 `try...catch`。
+       - `initial_trend_lines` 與 `cloud_trend_ready` 皆具預設值，100% 向下相容所有舊呼叫。
     """
     n_pts = len(df)
     end_idx = n_pts - 1 if initial_end_idx is None else initial_end_idx
@@ -80,8 +82,8 @@ def get_top_chart_html(
     to_col = 'Turnover_Rate' if 'Turnover_Rate' in df.columns else ('TurnoverRate' if 'TurnoverRate' in df.columns else None)
     turnover_list = df[to_col].fillna(0).tolist() if to_col else [0] * n_pts
     w_obj = weather_payload if isinstance(weather_payload, dict) else {"enabled": False, "items": []}
-    cloud_tlines_has_data = initial_trend_lines is not None and len(initial_trend_lines) > 0
     cloud_tlines_list = initial_trend_lines if isinstance(initial_trend_lines, list) else []
+    use_cloud_authority = bool(cloud_trend_ready) or (len(cloud_tlines_list) > 0)
 
     tpl = COMMON_CSS + """
     <style>
@@ -90,6 +92,7 @@ def get_top_chart_html(
     .tl-btn{font-size:11.5px;padding:1px 7px;border-radius:4px;border:1px solid #94a3b8;background:#fff;color:#1e293b;cursor:pointer;font-weight:600;line-height:1.35}
     .tl-btn.active{background:#0f172a;color:#fff;border-color:#0f172a}
     .tl-hint{font-size:11px;color:#0f172a;font-weight:bold}
+    .tl-sync-badge{font-size:10.5px;color:#2563eb;font-weight:600}
     .tl-modal-mask{position:absolute;inset:0;background:rgba(15,23,42,0.35);display:none;align-items:center;justify-content:center;z-index:2000}
     .tl-modal-box{background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:12px 16px;box-shadow:0 8px 24px rgba(15,23,42,0.22);max-width:290px;width:86%;text-align:center}
     .tl-modal-title{font-size:13.5px;font-weight:bold;color:#0f172a;margin-bottom:6px}
@@ -146,14 +149,14 @@ def get_top_chart_html(
     var pureTicker=resolvePureTicker();
     var stockKey='mchart_tlines_v2_'+pureTicker;
     var cloudLines=__CLOUD_TLINES__;
-    var cloudHasData=__CLOUD_HAS_TL__;
+    var useCloudAuth=__USE_CLOUD_AUTH__;
     var trendLines=[];
     var localLines=[];
     try{var rawSaved=window.localStorage.getItem(stockKey);
         if(rawSaved){var parsed=JSON.parse(rawSaved);if(Array.isArray(parsed))localLines=parsed;}
     }catch(e){}
 
-    if(cloudHasData){
+    if(useCloudAuth){
         trendLines=cloudLines.slice();
         try{window.localStorage.setItem(stockKey,JSON.stringify(trendLines));}catch(e){}
     }else if(localLines.length>0){
@@ -162,34 +165,34 @@ def get_top_chart_html(
         trendLines=[];
     }
 
-    var drawMode=false,pendingPt=null,selectedLineId=null,lastFocusIdx=initEnd;
+    var drawMode=false,pendingPt=null,selectedLineId=null,lastFocusIdx=initEnd,syncStatusTxt='';
     var downClientX=0,downClientY=0,lastTouchTime=0,lastTapHandledAt=0;
 
-    function syncTrendLinesToCloud(shouldReload){
+    function dispatchTrendLinesToBridge(){
         try{window.localStorage.setItem(stockKey,JSON.stringify(trendLines));}catch(e){}
-        try{
-            if(window.parent&&window.parent!==window){
-                var u=new URL(window.parent.location.href);
-                var payloadStr=pureTicker+'|'+JSON.stringify(trendLines);
-                u.searchParams.set('tl_sync',payloadStr);
-                if(shouldReload){
-                    window.parent.location.assign(u.toString());
-                }else{
-                    window.parent.history.replaceState(null,'',u.toString());
-                }
-            }
-        }catch(e){}
+        var msgPayload={
+            type:'MCHART_TRENDLINES_SYNC',
+            code:pureTicker,
+            lines:trendLines,
+            ts:Date.now()
+        };
+        try{if(window.parent&&window.parent!==window)window.parent.postMessage(msgPayload,'*');}catch(e){}
+        try{if(window.top&&window.top!==window&&window.top!==window.parent)window.top.postMessage(msgPayload,'*');}catch(e){}
+        syncStatusTxt='☁️ 已同步雲端';
+        renderInfo(lastFocusIdx);
+        setTimeout(function(){syncStatusTxt='';renderInfo(lastFocusIdx);},2600);
     }
     function saveTrendLines(){
-        syncTrendLinesToCloud(true);
+        dispatchTrendLinesToBridge();
     }
-    if(!cloudHasData&&localLines.length>0){
-        var migKey='mchart_tl_mig_'+pureTicker;
+    if(useCloudAuth&&cloudLines.length===0&&localLines.length>0){
+        var migKey='mchart_tl_mig2_'+pureTicker;
         var alreadyMig=false;
         try{alreadyMig=Boolean(window.sessionStorage.getItem(migKey));}catch(e){}
         if(!alreadyMig){
             try{window.sessionStorage.setItem(migKey,'1');}catch(e){}
-            setTimeout(function(){syncTrendLinesToCloud(true);},260);
+            trendLines=localLines.slice();
+            setTimeout(function(){dispatchTrendLinesToBridge();},350);
         }
     }
 
@@ -411,6 +414,7 @@ def get_top_chart_html(
         var maHtml='<span style="color:#2563eb;font-weight:bold;">MA5:'+fmtNum(ma5s[idx])+'</span> <span style="color:#ca8a04;font-weight:bold;">MA20:'+fmtNum(ma20s[idx])+'</span> <span style="color:#9b59b6;font-weight:bold;">MA60:'+fmtNum(ma60s[idx])+'</span>';
         var hintTxt='';
         if(drawMode){hintTxt=pendingPt?(' <span class="tl-hint">已選第1點('+pendingPt.date+' '+(pendingPt.kind==='high'?'高':'低')+fmtNum(pendingPt.y)+')，請左右鍵點第2日高/低點</span>'):' <span class="tl-hint">請左右鍵點選第1日高/低點</span>';
+        }else if(syncStatusTxt){hintTxt=' <span class="tl-sync-badge">'+syncStatusTxt+'</span>';
         }
         var toolHtml='<span class="tl-toolbar"><button type="button" id="__CID___btn_tl" class="tl-btn'+(drawMode?' active':'')+'">'+(drawMode?'✖ 取消畫線':'📐 畫趨勢線')+'</button>'+hintTxt+'</span>';
         info1.innerHTML='<span class="tag-lbl"><b>'+d+'</b></span>開:<span class="'+(o>prev?'val-up':(o<prev?'val-dn':''))+'">'+fmtNum(o)+'</span> 高:<span class="'+(h>prev?'val-up':(h<prev?'val-dn':''))+'">'+fmtNum(h)+'</span> 低:<span class="'+(l>prev?'val-up':(l<prev?'val-dn':''))+'">'+fmtNum(l)+'</span> 收:<span class="'+cls+'">'+fmtNum(c)+' ('+(diff>0?'+':'')+fmtNum(diff)+', '+(pct>0?'+':'')+fmtNum(pct)+'%)</span> 量:'+fmtNum(vols[idx],0)+'張 <span class="tag-lbl"><b>換手:'+fmtNum(turnovers[idx])+'%</b></span> '+maHtml+wHtml+toolHtml;
@@ -512,7 +516,7 @@ def get_top_chart_html(
             .replace("__TURNOVERS__", json.dumps(turnover_list))
             .replace("__WEATHER_JSON__", json.dumps(w_obj, ensure_ascii=False))
             .replace("__CLOUD_TLINES__", json.dumps(cloud_tlines_list, ensure_ascii=False))
-            .replace("__CLOUD_HAS_TL__", "true" if cloud_tlines_has_data else "false")
+            .replace("__USE_CLOUD_AUTH__", "true" if use_cloud_authority else "false")
             .replace("__DISP_DAYS__", str(initial_disp_days)).replace("__INIT_END__", str(end_idx))
             )
 
