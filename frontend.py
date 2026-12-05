@@ -1,14 +1,16 @@
 """
 frontend.py - 前端 HTML/CSS 渲染模組（主圖、指標、環境指標、籌碼與分點總入口）
-(依邏輯職責拆分為 frnt_broker.py、frnt_env_chip.py 與本主圖/指標渲染總入口，維持 100% 向後相容匯出，並支援 K 線圖任選 2 日高/低點畫黑色延伸直線、左右鍵/觸控點選、穿透頭底標註與無跨域阻擋之跨裝置輕量雲端同步)
-版本: 202612051705
+(依邏輯職責拆分為 frnt_broker.py、frnt_env_chip.py 與本主圖/指標渲染總入口，維持 100% 向後相容匯出，並新增官方標準雙向元件 render_top_chart_component 實現全平台無跨域阻擋趨勢線同步)
+版本: 202612051730
 """
 
+import os
 import json
 import pandas as pd
+import streamlit.components.v1 as components
 
 MODULE_NAME = "frontend"
-MODULE_VERSION = "202612051705"
+MODULE_VERSION = "202612051730"
 
 from frnt_broker import (
     COMMON_CSS,
@@ -27,6 +29,14 @@ from frnt_env_chip import (
     get_chip_tab_html,
 )
 
+# 宣告官方標準雙向元件（指向同層目錄 mchart_top_component，全平台通用、免跨域阻擋）
+_MCHART_TOP_COMP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mchart_top_component")
+_mchart_top_bidirectional_fn = (
+    components.declare_component("mchart_top_bidirectional", path=_MCHART_TOP_COMP_DIR)
+    if os.path.isdir(_MCHART_TOP_COMP_DIR)
+    else None
+)
+
 # 【修訂說明 2026-12-01】【修改目的與防呆防錯原因】：
 # 1. 修改目的：採方案 B 保留下拉選單打字搜尋功能，新增 `scheduleBlurParentInputs()` 於手指按住（`touchstart`）與
 #    手指放開（`touchend` / `touchcancel` / `mouseup`）及短延遲（20ms/90ms）時解除父視窗殘留 `<input>` 焦點，
@@ -38,7 +48,7 @@ function scheduleBlurParentInputs(){blurParentInputs();setTimeout(blurParentInpu
 """
 
 
-def get_legend_html(version_tag: str = "202612051705") -> str:
+def get_legend_html(version_tag: str = "202612051730") -> str:
     """
     【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
     1. 修改目的：依需求縮減頂部圖例區塊，僅保留 `📌 圖例說明： ▲ 周轉≥10% ｜ ▼ 周轉≥20%` 單行顯示，
@@ -54,6 +64,61 @@ def get_legend_html(version_tag: str = "202612051705") -> str:
     """
 
 
+def render_top_chart_component(
+    fig_top,
+    df: pd.DataFrame,
+    pure_ticker: str,
+    chart_id: str,
+    top_height: int = 296,
+    initial_disp_days: int = 20,
+    initial_end_idx: int = None,
+    weather_payload: dict = None,
+    initial_trend_lines: list = None,
+    cloud_trend_ready: bool = False,
+):
+    """
+    【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
+    1. 修改目的：使用 Streamlit 官方標準雙向元件（`st.components.v1.declare_component`）渲染共用 K 線主圖，
+       當使用者在筆電或手機畫出或刪除趨勢線時，直接回傳 `{code, lines, ts}` 字典給 Python 後端存檔至雲端，
+       徹底免除跨域沙盒阻擋，且在 Streamlit Cloud、本機 Windows、Google Colab 全平台通用。
+    2. 防呆防錯原因：若 `mchart_top_component` 目錄尚不存在則安全回傳 `None` 供上層退回舊版唯讀顯示。
+    """
+    if _mchart_top_bidirectional_fn is None:
+        return None
+    n_pts = len(df)
+    end_idx = n_pts - 1 if initial_end_idx is None else int(initial_end_idx)
+    dates_list = _extract_dates_list(df)
+    vols_list = df["Volume_Sheets"].fillna(0).tolist() if "Volume_Sheets" in df.columns else (df["Volume"].fillna(0) / 1000.0).tolist()
+    to_col = "Turnover_Rate" if "Turnover_Rate" in df.columns else ("TurnoverRate" if "TurnoverRate" in df.columns else None)
+    turnover_list = df[to_col].fillna(0).tolist() if to_col else [0] * n_pts
+    w_obj = weather_payload if isinstance(weather_payload, dict) else {"enabled": False, "items": []}
+    cloud_tlines_list = initial_trend_lines if isinstance(initial_trend_lines, list) else []
+
+    return _mchart_top_bidirectional_fn(
+        fig_top_json=fig_top.to_json(),
+        pure_ticker=str(pure_ticker or "").strip().upper(),
+        render_key=str(chart_id),
+        dates=dates_list,
+        opens=df["Open"].fillna(0).tolist(),
+        highs=df["High"].fillna(0).tolist(),
+        lows=df["Low"].fillna(0).tolist(),
+        closes=df["Close"].fillna(0).tolist(),
+        vols=vols_list,
+        ma5s=df["MA5"].fillna(0).tolist() if "MA5" in df.columns else [0] * n_pts,
+        ma20s=df["MA20"].fillna(0).tolist() if "MA20" in df.columns else [0] * n_pts,
+        ma60s=df["MA60"].fillna(0).tolist() if "MA60" in df.columns else [0] * n_pts,
+        turnovers=turnover_list,
+        weather_payload=w_obj,
+        initial_trend_lines=cloud_tlines_list,
+        cloud_trend_ready=bool(cloud_trend_ready),
+        top_height=int(top_height),
+        initial_disp_days=int(initial_disp_days),
+        initial_end_idx=end_idx,
+        key=f"mchart_top_comp_{str(pure_ticker or '').strip().upper()}",
+        default=None,
+    )
+
+
 def get_top_chart_html(
     fig_top,
     df: pd.DataFrame,
@@ -67,13 +132,7 @@ def get_top_chart_html(
 ) -> str:
     """
     【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
-    1. 修改目的：
-       - 捨棄會被 Streamlit Cloud `*.streamlitusercontent.com` 沙盒跨域擋掉的 `window.parent.location.assign`，
-         改透過標準 `window.parent.postMessage({type:'MCHART_TRENDLINES_SYNC', ...}, '*')` 與隱藏輸入框同步橋接，
-         於新增或刪除趨勢線時即時送達 Python 後端寫入輕量 `trend_lines.json` 並推送至 Google Drive `StockApp`。
-       - 以 `cloud_trend_ready` 區分雲端是否已同步完成，支援刪除全部趨勢線（空陣列 `[]`）跨裝置同步清除。
-    2. 防呆防錯原因：
-       - `initial_trend_lines` 與 `cloud_trend_ready` 皆具預設值，100% 向下相容所有舊呼叫。
+    保留向後相容 HTML 字串輸出接口，供未啟用雙向元件目錄之環境備援呼叫。
     """
     n_pts = len(df)
     end_idx = n_pts - 1 if initial_end_idx is None else initial_end_idx
@@ -92,7 +151,6 @@ def get_top_chart_html(
     .tl-btn{font-size:11.5px;padding:1px 7px;border-radius:4px;border:1px solid #94a3b8;background:#fff;color:#1e293b;cursor:pointer;font-weight:600;line-height:1.35}
     .tl-btn.active{background:#0f172a;color:#fff;border-color:#0f172a}
     .tl-hint{font-size:11px;color:#0f172a;font-weight:bold}
-    .tl-sync-badge{font-size:10.5px;color:#2563eb;font-weight:600}
     .tl-modal-mask{position:absolute;inset:0;background:rgba(15,23,42,0.35);display:none;align-items:center;justify-content:center;z-index:2000}
     .tl-modal-box{background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:12px 16px;box-shadow:0 8px 24px rgba(15,23,42,0.22);max-width:290px;width:86%;text-align:center}
     .tl-modal-title{font-size:13.5px;font-weight:bold;color:#0f172a;margin-bottom:6px}
@@ -165,36 +223,9 @@ def get_top_chart_html(
         trendLines=[];
     }
 
-    var drawMode=false,pendingPt=null,selectedLineId=null,lastFocusIdx=initEnd,syncStatusTxt='';
+    var drawMode=false,pendingPt=null,selectedLineId=null,lastFocusIdx=initEnd;
     var downClientX=0,downClientY=0,lastTouchTime=0,lastTapHandledAt=0;
-
-    function dispatchTrendLinesToBridge(){
-        try{window.localStorage.setItem(stockKey,JSON.stringify(trendLines));}catch(e){}
-        var msgPayload={
-            type:'MCHART_TRENDLINES_SYNC',
-            code:pureTicker,
-            lines:trendLines,
-            ts:Date.now()
-        };
-        try{if(window.parent&&window.parent!==window)window.parent.postMessage(msgPayload,'*');}catch(e){}
-        try{if(window.top&&window.top!==window&&window.top!==window.parent)window.top.postMessage(msgPayload,'*');}catch(e){}
-        syncStatusTxt='☁️ 已同步雲端';
-        renderInfo(lastFocusIdx);
-        setTimeout(function(){syncStatusTxt='';renderInfo(lastFocusIdx);},2600);
-    }
-    function saveTrendLines(){
-        dispatchTrendLinesToBridge();
-    }
-    if(useCloudAuth&&cloudLines.length===0&&localLines.length>0){
-        var migKey='mchart_tl_mig2_'+pureTicker;
-        var alreadyMig=false;
-        try{alreadyMig=Boolean(window.sessionStorage.getItem(migKey));}catch(e){}
-        if(!alreadyMig){
-            try{window.sessionStorage.setItem(migKey,'1');}catch(e){}
-            trendLines=localLines.slice();
-            setTimeout(function(){dispatchTrendLinesToBridge();},350);
-        }
-    }
+    function saveTrendLines(){try{window.localStorage.setItem(stockKey,JSON.stringify(trendLines));}catch(e){}}
 
     function resolveWeatherRowIcons(it){if(!it)return{t:'',r:''};
         var t=(it.temp_icon!==undefined&&it.temp_icon!==null)?String(it.temp_icon):'';
@@ -247,7 +278,6 @@ def get_top_chart_html(
         return{p:[pMin-pad,pMax+pad],v:[vBot,vTop]};
     }
 
-    // 依兩點 (idx1, y1)、(idx2, y2) 計算延伸直線於當前視窗 [r0, r1] × [yMin, yMax] 之兩端交點
     function computeClippedLineSegment(tl,r0,r1,yMin,yMax){var x1=Number(tl.idx1),y1=Number(tl.y1),x2=Number(tl.idx2),y2=Number(tl.y2);
         if(isNaN(x1)||isNaN(x2)||x1===x2)return null;
         var m=(y2-y1)/(x2-x1);
@@ -372,12 +402,7 @@ def get_top_chart_html(
             var chooseHigh=Math.abs(clickPrice-hi)<=Math.abs(clickPrice-lo);
             var snapY=chooseHigh?hi:lo;
             var snapKind=chooseHigh?'high':'low';
-            if(!pendingPt){pendingPt={idx:idx,y:snapY,kind:snapKind,date:dates[idx]};
-                refreshTopShapes();
-                renderInfo(lastFocusIdx);
-                return;
-            }
-            if(pendingPt.idx===idx){pendingPt={idx:idx,y:snapY,kind:snapKind,date:dates[idx]};
+            if(!pendingPt||pendingPt.idx===idx){pendingPt={idx:idx,y:snapY,kind:snapKind,date:dates[idx]};
                 refreshTopShapes();
                 renderInfo(lastFocusIdx);
                 return;
@@ -414,7 +439,6 @@ def get_top_chart_html(
         var maHtml='<span style="color:#2563eb;font-weight:bold;">MA5:'+fmtNum(ma5s[idx])+'</span> <span style="color:#ca8a04;font-weight:bold;">MA20:'+fmtNum(ma20s[idx])+'</span> <span style="color:#9b59b6;font-weight:bold;">MA60:'+fmtNum(ma60s[idx])+'</span>';
         var hintTxt='';
         if(drawMode){hintTxt=pendingPt?(' <span class="tl-hint">已選第1點('+pendingPt.date+' '+(pendingPt.kind==='high'?'高':'低')+fmtNum(pendingPt.y)+')，請左右鍵點第2日高/低點</span>'):' <span class="tl-hint">請左右鍵點選第1日高/低點</span>';
-        }else if(syncStatusTxt){hintTxt=' <span class="tl-sync-badge">'+syncStatusTxt+'</span>';
         }
         var toolHtml='<span class="tl-toolbar"><button type="button" id="__CID___btn_tl" class="tl-btn'+(drawMode?' active':'')+'">'+(drawMode?'✖ 取消畫線':'📐 畫趨勢線')+'</button>'+hintTxt+'</span>';
         info1.innerHTML='<span class="tag-lbl"><b>'+d+'</b></span>開:<span class="'+(o>prev?'val-up':(o<prev?'val-dn':''))+'">'+fmtNum(o)+'</span> 高:<span class="'+(h>prev?'val-up':(h<prev?'val-dn':''))+'">'+fmtNum(h)+'</span> 低:<span class="'+(l>prev?'val-up':(l<prev?'val-dn':''))+'">'+fmtNum(l)+'</span> 收:<span class="'+cls+'">'+fmtNum(c)+' ('+(diff>0?'+':'')+fmtNum(diff)+', '+(pct>0?'+':'')+fmtNum(pct)+'%)</span> 量:'+fmtNum(vols[idx],0)+'張 <span class="tag-lbl"><b>換手:'+fmtNum(turnovers[idx])+'%</b></span> '+maHtml+wHtml+toolHtml;
