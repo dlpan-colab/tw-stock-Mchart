@@ -1,7 +1,7 @@
 """
 app_broker_cache.py - 個股分點與大盤八大官股快取組裝模組
-(自 app.py 依邏輯職責拆分，開放歷史關注交易日補抓與顯示近 10/20/60/90 日個股分點逐日明細，並支援依指定基準日與交易日數逐日增補分點統計與分點日況，以及計算自資料庫首筆起算之長期累積買賣超序列)
-版本: 202612042130
+(自 app.py 依邏輯職責拆分，開放歷史關注交易日補抓與顯示近 10/20/60/120/180/240 日個股分點逐日明細，並支援依指定基準日與交易日數逐日增補分點統計與分點日況，以及計算自資料庫首筆起算之固定基準日長期累積買賣超序列)
+版本: 202612051627
 """
 
 import sqlite3
@@ -21,7 +21,9 @@ from data_fetcher import (
 )
 
 MODULE_NAME = "app_broker_cache"
-MODULE_VERSION = "202612042130"
+MODULE_VERSION = "202612051627"
+
+BROKER_DAILY_WINDOWS = (10, 20, 60, 120, 180, 240)
 
 
 def _load_all_broker_cum_maps(storage: StockChipStorage) -> dict:
@@ -59,10 +61,10 @@ def _load_all_broker_cum_maps(storage: StockChipStorage) -> dict:
 
 def _load_all_broker_daily_maps(storage: StockChipStorage) -> tuple:
     """
-    【修訂說明 2026-12-04】【修改目的與防呆防錯原因】：
+    【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
     1. 修改目的：一次性讀取本地 SQLite `broker_daily_trades` 全歷史逐日買賣超明細，
        同時建立 `daily_maps`（`{broker_name: {trade_date: net_sheets}}`）與 `cum_maps`（自資料庫首筆有效紀錄日起算之固定基準日累積買賣超），
-       供動態組裝近 10/20/60/90 日前 5 大買超／賣超分點之每日柱狀圖與固定基準日累積折線（零額外網路請求）。
+       供動態組裝近 10/20/60/120/180/240 日前 5 大買超／賣超分點之每日柱狀圖與固定基準日累積折線（零額外網路請求）。
     2. 防呆防錯原因：僅查詢本地已存在之 SQLite，遇空表或異常安全回傳空字典。
     """
     try:
@@ -135,8 +137,8 @@ def _build_dynamic_window_top5_series(
     min_required_days: int = 1
 ) -> tuple:
     """
-    【修訂說明 2026-12-04】【修改目的與防呆防錯原因】：
-    1. 修改目的：依據本地 SQLite `broker_daily_trades` 已存之逐日明細，於指定交易日視窗 `win_dates`（如近 60 日或近 90 日）
+    【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
+    1. 修改目的：依據本地 SQLite `broker_daily_trades` 已存之逐日明細，於指定交易日視窗 `win_dates`（近 10/20/60/120/180/240 日）
        加總各券商分點區間買賣超，選出買超前 5 名與賣超前 5 名分點，並直接切片該視窗每日買賣超柱狀序列（`nets`）
        與固定以資料庫首筆有效紀錄日為基準日之累積庫存折線（`cum_nets`）。
     2. 防呆防錯原因：若本地資料庫於該視窗內實際有交易紀錄之天數不足 `min_required_days`，回傳空陣列，
@@ -186,9 +188,9 @@ def _build_dynamic_window_top5_series(
 
 def _attach_gov_8bank_cum_series(storage: StockChipStorage, gov_bundle: dict, end_date_str: str) -> dict:
     """
-    【修訂說明 2026-12-04】【修改目的與防呆防錯原因】：
+    【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
     1. 修改目的：為大盤加權（^TWII）與櫃買（^TWOII）八大官股個股之 8 家行庫序列補上自資料庫第一筆有效紀錄
-       起算至 `end_date_str` 的累積買賣超水位（`cum_nets`，單位：萬元），供前端副 Y 軸繪製長期庫存折線。
+       起算至 `end_date_str` 的累積買賣超水位（`cum_nets`，單位：萬元），供前端副 Y 軸繪製固定基準日長期庫存折線。
     2. 防呆防錯原因：直接查詢本地 `gov_index_stock_daily` 已存歷史明細，不觸發任何額外外部網站請求。
     """
     if not isinstance(gov_bundle, dict):
@@ -206,7 +208,7 @@ def _attach_gov_8bank_cum_series(storage: StockChipStorage, gov_bundle: dict, en
     }
 
     needed_stocks = set()
-    for w in (10, 20, 60, 90):
+    for w in BROKER_DAILY_WINDOWS:
         w_obj = gov_bundle.get(f"w{w}")
         if isinstance(w_obj, dict) and isinstance(w_obj.get("stock_8bank_series"), dict):
             needed_stocks.update(w_obj["stock_8bank_series"].keys())
@@ -238,7 +240,7 @@ def _attach_gov_8bank_cum_series(storage: StockChipStorage, gov_bundle: dict, en
             col_cum[col] = d_map
         stk_bank_cum[str(stk_nm)] = col_cum
 
-    for w in (10, 20, 60, 90):
+    for w in BROKER_DAILY_WINDOWS:
         w_obj = gov_bundle.get(f"w{w}")
         if not isinstance(w_obj, dict) or not isinstance(w_obj.get("stock_8bank_series"), dict):
             continue
@@ -275,11 +277,11 @@ def get_cached_broker_payload(
     broker_base_date: str = ""
 ) -> dict:
     """
-    【修訂說明 2026-12-04】【修改目的與防呆防錯原因】：
+    【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
     1. 修改目的：
-       - 直接共用本地 SQLite `broker_daily_trades` 全歷史明細，同步組裝 `w10`、`w20`、`w60`、`w90` 買超／賣超前 5 名
-         分點之每日買賣超柱狀序列（`nets`）與固定以資料庫首筆有效紀錄日起算的累積買賣超折線（`cum_nets`），
-         確保切換呈現近 10 / 20 / 60 / 90 日時，累計庫存折線圖基準日完全不變。
+       - 直接共用本地 SQLite `broker_daily_trades` 全歷史明細，同步組裝 `w10`、`w20`、`w60`、`w120`、`w180`、`w240`
+         買超／賣超前 5 名分點之每日買賣超柱狀序列（`nets`）與固定以資料庫首筆有效紀錄日起算的累積買賣超折線（`cum_nets`），
+         確保切換呈現近 10 / 20 / 60 / 120 / 180 / 240 日時，累計庫存折線圖基準日完全不變。
     2. 防呆防錯原因：維持大盤無資料日不以他日替補（選項 1）與個股強制重抓逐日增補機制 100% 不變。
     """
     code = str(stock_id).strip().upper()
@@ -373,7 +375,7 @@ def get_cached_broker_payload(
         focus_day_obj = all_focus_series.get(target_date_str, {})
         t_pos = date_to_idx_map.get(str(target_date_str)[:10])
 
-        for w in (10, 20, 60, 90):
+        for w in BROKER_DAILY_WINDOWS:
             w_key = f"w{w}"
             w_obj = bundle.get(w_key)
             if not isinstance(w_obj, dict):
@@ -384,7 +386,7 @@ def get_cached_broker_payload(
             buy_list = [dict(x) for x in (w_focus.get("top5_buy_series") or []) if isinstance(x, dict)]
             sell_list = [dict(x) for x in (w_focus.get("top5_sell_series") or []) if isinstance(x, dict)]
 
-            # 若 w60 / w90（或尚未預打包之視窗）尚無預存小包裹，直接由本地 SQLite broker_daily_trades 即時組裝
+            # 若 w60/w120/w180/w240（或尚未預打包之視窗）尚無預存小包裹，直接由本地 SQLite broker_daily_trades 即時組裝
             if not buy_list and not sell_list and t_pos is not None and all_broker_daily_maps:
                 w_start_pos = max(0, t_pos - w + 1)
                 win_dts = [str(trade_dates_tuple[k])[:10] for k in range(w_start_pos, t_pos + 1)]
