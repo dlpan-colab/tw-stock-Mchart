@@ -1,14 +1,14 @@
 """
 frnt_broker.py - 分點統計排行榜與分點日況（含八大官股8行庫）前端 HTML/JS 渲染模組
-(自 frontend.py 依邏輯職責拆分，並將八大官股分點日況8子圖標題改為藍色字體、字體大小同統計區間天數，以及於分點日況柱狀圖副Y軸疊加固定基準日長期累積買賣超折線圖並支援近 10/20/60/120/180/240 日切換、各分點柱狀圖標籤字體放大1號，以及新增固定鎖定最後交易日之指定分點下拉查詢近240日每日買賣超柱狀圖及累積折線圖，並將區間買超／賣超分點日況圖表放寬至前 10 名)
-版本: 202612052345
+(自 frontend.py 依邏輯職責拆分，並將八大官股分點日況8子圖標題改為藍色字體、字體大小同統計區間天數，以及於分點日況柱狀圖副Y軸疊加固定基準日長期累積買賣超折線圖並支援近 10/20/60/120/180/240 日切換、各分點柱狀圖標籤字體放大1號，以及新增固定鎖定最後交易日之指定分點下拉查詢近240日每日買賣超柱狀圖及累積折線圖，並預設自動帶出買超第 1 名分點圖表，且將區間買超／賣超分點日況圖表放寬至前 10 名)
+版本: 202612061735
 """
 
 import json
 import pandas as pd
 
 MODULE_NAME = "frnt_broker"
-MODULE_VERSION = "202612052345"
+MODULE_VERSION = "202612061735"
 
 # 【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
 # 1. 修改目的：於 `.touch-plot-box` 與圖表內層 SVG 文字（`svg,svg text`）加入 `-webkit-touch-callout:none!important` 與 `user-select:none!important`，
@@ -187,12 +187,13 @@ def get_broker_daily_tab_html(
     pure_code: str = None
 ) -> str:
     """
-    【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
+    【修訂說明 2026-12-06】【修改目的與防呆防錯原因】：
     1. 修改目的：
-       - 將區間買超／賣超分點逐日進出日況圖表標題與渲染數量由前 5 名更新為「前 10 名」（最多繪製買超前 10 名＋賣超前 10 名）。
-       - 維持「指定分點查詢（近 240 日）：」下拉選單與上方獨立圖表固定讀取頂層 `payload.custom_broker_240d_list`，
-         滑鼠點選不同關注交易日時清單固定不變。
-    2. 防呆防錯原因：`bSer`、`sSer` 加上 `.slice(0, 10)` 安全上限保護，維持既有累積庫存藍線與高度自適應機制。
+       - 於 `rebuildCustomBrokerOptions()` 建立「指定分點查詢（近 240 日）」下拉選項後，預設自動選中買超第 1 名分點
+         （`buyList[0].name`，若無買超資料則安全退回賣超第 1 名或持平第 1 名），使進入「📈 分點日況」子頁籤時無需手動點選下拉，
+         立即自動顯示買超第 1 名分點的近 240 日逐日買賣超柱狀圖及累積庫存折線圖。
+       - 維持區間買超／賣超分點逐日進出日況圖表前 10 名及固定鎖定最後交易日之近 240 日全分點清單。
+    2. 防呆防錯原因：若使用者後續手動點選切換其他分點，仍優先保留 `lastSelectedCustomBroker` 不被重置。
     """
     n_pts = len(df)
     resolved_end = end_idx if end_idx is not None else (initial_end_idx if initial_end_idx is not None else (n_pts - 1))
@@ -328,7 +329,8 @@ def get_broker_daily_tab_html(
             customSelEl.appendChild(opF);
         }
         hasBuiltCustomOptions=true;
-        var chosen=(lastSelectedCustomBroker&&seen[lastSelectedCustomBroker])?lastSelectedCustomBroker:'';
+        var defaultBrk=buyList.length>0?String(buyList[0].name).trim():(sellList.length>0?String(sellList[0].name).trim():(flatList.length>0?String(flatList[0].name).trim():''));
+        var chosen=(lastSelectedCustomBroker&&seen[lastSelectedCustomBroker])?lastSelectedCustomBroker:defaultBrk;
         customSelEl.value=chosen;
         lastSelectedCustomBroker=chosen;
         return chosen;
