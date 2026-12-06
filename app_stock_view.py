@@ -1,13 +1,12 @@
 """
 app_stock_view.py - 主頁籤 2「📈 個股」介面渲染模組
-(自 app.py 依邏輯職責拆分，維持上下雙複合選單、共用主圖與五大子頁籤互動機制，並整合四鍵同列、獨立代號輸入框與官方雙向元件輕量 trend_lines.json 跨裝置雲端同步及舊資料庫自動救援對齊)
-版本: 202612060030
+(自 app.py 依邏輯職責拆分，維持上下雙複合選單、共用主圖與五大子頁籤互動機制，並整合四鍵同列、獨立代號輸入框與官方雙向元件輕量 trend_lines.json 跨裝置雲端同步及舊資料庫自動救援對齊，並修正上下雙下拉選單移除 index 與 key 並存衝突以確保點選立即切換標的並置頂)
+版本: 202612061937
 """
 
 import re
 import streamlit as st
 import streamlit.components.v1 as components
-
 import cloud_sync
 from storage import (
     load_stock_history,
@@ -42,14 +41,13 @@ from ftch_vix import (
 )
 
 MODULE_NAME = "app_stock_view"
-MODULE_VERSION = "202612060030"
+MODULE_VERSION = "202612061937"
 
 
 def _on_direct_code_input_change():
     """
     【修訂說明 2026-11-26】【修改目的與防呆防錯原因】：
-    1. 修改目的：獨立 `st.text_input` 輸入股票或指數代號按 Enter 送出時，自動轉大寫並透過 `app.resolve_ticker_code`
-       正規化後切換 `st.session_state.stock_id`，並設定 `clear_direct_code_input = True` 供下一輪渲染前安全清空輸入框。
+    1. 修改目的：獨立 `st.text_input` 輸入股票或指數代號按 Enter 送出時，自動轉大寫並透過 `app.resolve_ticker_code` 正規化後切換 `st.session_state.stock_id`，並設定 `clear_direct_code_input = True` 供下一輪渲染前安全清空輸入框。
     2. 防呆防錯原因：嚴禁於 `on_change` 回呼內直接改寫已綁定之 `st.session_state.direct_stock_code_input`，
        避免觸發 `StreamlitWidgetAlreadyInstantiatedError` 導致切換標的失敗。
     """
@@ -77,10 +75,11 @@ def render_stock_tab(
     """
     【修訂說明 2026-12-06】【修改目的與防呆防錯原因】：
     1. 修改目的：
-       - 呼叫 `get_stock_trend_lines` 時一併傳入 `trade_dates=trade_dates_list_all`，確保從舊版 `.db` 救回的趨勢線
-         與既有 `trend_lines.json` 紀錄精準對齊當前 K 線日期索引。
-       - 檢核 `save_stock_trend_lines` 回傳狀態，若雲端寫入異常時於畫面上顯性提示，避免靜默失敗。
-    2. 防呆防錯原因：完整保留台北氣候變化燈號、五大獨立子頁籤與所有既有多空指標功能 100% 不變。
+       - 於渲染頂部 `top_stock_selector` 與底部 `bottom_stock_selector` 前，先將 `st.session_state["top_stock_selector"]`
+         及 `st.session_state["bottom_stock_selector"]` 對齊當前標的顯示標籤，並移除 `st.selectbox(..., index=...)` 參數，
+         解決同時傳入 `index` 與 `key` 導致下拉選單點選目標後未觸發切換圖表及未置頂之狀態覆蓋衝突。
+       - 保留趨勢線雲端同步與所有多空技術、籌碼、分點、環境指標功能 100% 不變。
+    2. 防呆防錯原因：確保選單預設選項永遠存在於 `options` 內，避免 Streamlit 拋出不在選項清單之例外。
     """
     auth_st = cloud_sync.get_auth_status()
     status_icon = "🟡" if auth_st == 2 else ("🔵" if auth_st == 1 else "⚪")
@@ -97,11 +96,13 @@ def render_stock_tab(
     cur_name_resolved = get_stock_chinese_name(cur_code_upper)
     cur_display_label = next(
         (opt for opt in selector_options if opt.split()[0] == cur_code_upper),
-        f"{cur_code_upper} {cur_name_resolved}".strip() if (cur_name_resolved and cur_name_resolved != cur_code_upper) else cur_code_upper,
+        f"{cur_code_upper} {cur_name_resolved}".strip()
+        if (cur_name_resolved and cur_name_resolved != cur_code_upper)
+        else cur_code_upper,
     )
     if cur_display_label not in selector_options:
         selector_options = [cur_display_label] + selector_options
-    cur_sel_idx = selector_options.index(cur_display_label)
+    st.session_state["top_stock_selector"] = cur_display_label
 
     index_options = [
         "主要市場指數...",
@@ -143,7 +144,6 @@ def render_stock_tab(
             st.selectbox(
                 "個股查詢歷史",
                 options=selector_options,
-                index=cur_sel_idx,
                 key="top_stock_selector",
                 on_change=on_top_selector_change_fn,
                 label_visibility="collapsed",
@@ -205,13 +205,20 @@ def render_stock_tab(
         else:
             active_refresh_cfg = {
                 "base_date": "",
-                "kline_enabled": True, "kline_days": 120,
-                "foreign_enabled": True, "foreign_days": 120,
-                "trust_enabled": True, "trust_days": 120,
-                "dealer_enabled": True, "dealer_days": 120,
-                "margin_enabled": True, "margin_days": 120,
-                "holding_enabled": True, "holding_weeks": 1,
-                "broker_enabled": True, "broker_days": 120,
+                "kline_enabled": True,
+                "kline_days": 120,
+                "foreign_enabled": True,
+                "foreign_days": 120,
+                "trust_enabled": True,
+                "trust_days": 120,
+                "dealer_enabled": True,
+                "dealer_days": 120,
+                "margin_enabled": True,
+                "margin_days": 120,
+                "holding_enabled": True,
+                "holding_weeks": 1,
+                "broker_enabled": True,
+                "broker_days": 120,
             }
         broker_base_date = str(active_refresh_cfg.get("base_date", "") or "").strip()
         if active_refresh_cfg.get("broker_enabled", True):
@@ -241,7 +248,6 @@ def render_stock_tab(
             update_stock_name_only(pure_ticker, resolved_name)
 
         chart_id = f"mchart_{abs(hash((pure_ticker, str(st.session_state.target_date_val), st.session_state.disp_days, st.session_state.period, st.session_state.m1_thresh, st.session_state.m2_thresh, st.session_state.is_mobile_mode)))}"
-
         safe_end_idx = len(df_res) - 1
         if st.session_state.target_date_val is not None:
             try:
@@ -428,12 +434,15 @@ def render_stock_tab(
             for item_meta in VIX_ITEMS_META:
                 cb_state_key = f"env_vix_cb_{item_meta['key']}"
                 if cb_state_key not in st.session_state:
-                    st.session_state[cb_state_key] = bool(item_meta["default"]) if item_meta.get("supported", False) else False
+                    st.session_state[cb_state_key] = (
+                        bool(item_meta["default"]) if item_meta.get("supported", False) else False
+                    )
 
             selected_vix_keys = [
                 item_meta["key"]
                 for item_meta in VIX_ITEMS_META
-                if item_meta.get("supported", False) and bool(st.session_state.get(f"env_vix_cb_{item_meta['key']}", False))
+                if item_meta.get("supported", False)
+                and bool(st.session_state.get(f"env_vix_cb_{item_meta['key']}", False))
             ]
 
             with st.spinner("正在載入已勾選之全球 VIX 風險指數..."):
@@ -497,17 +506,17 @@ def render_stock_tab(
                     key="env_weather_taipei_cb",
                 )
 
-                with st.expander("🔗 各風險指數與氣象官方／公開資料源網址一覽", expanded=False):
-                    src_lines = []
-                    for item_meta in VIX_ITEMS_META:
-                        note_txt = "" if item_meta.get("supported", False) else "（無免費官方歷史源，依約定留空不畫替代指標）"
-                        src_lines.append(
-                            f"- **{item_meta['label']}（`{item_meta['code']}`）** — {item_meta['full_name']}{note_txt}：[{item_meta['source_url']}]({item_meta['source_url']})"
-                        )
+            with st.expander("🔗 各風險指數與氣象官方／公開資料源網址一覽", expanded=False):
+                src_lines = []
+                for item_meta in VIX_ITEMS_META:
+                    note_txt = "" if item_meta.get("supported", False) else "（無免費官方歷史源，依約定留空不畫替代指標）"
                     src_lines.append(
-                        f"- **台北每日氣候變化（`25.0330, 121.5654`）** — Open-Meteo 歷史與即時每日氣溫及雨量：[{WEATHER_SOURCE_URL}]({WEATHER_SOURCE_URL})"
+                        f"- **{item_meta['label']}（`{item_meta['code']}`）** — {item_meta['full_name']}{note_txt}：[{item_meta['source_url']}]({item_meta['source_url']})"
                     )
-                    st.markdown("\n".join(src_lines))
+                src_lines.append(
+                    f"- **台北每日氣候變化（`25.0330, 121.5654`）** — Open-Meteo 歷史與即時每日氣溫及雨量：[{WEATHER_SOURCE_URL}]({WEATHER_SOURCE_URL})"
+                )
+                st.markdown("\n".join(src_lines))
 
         # 底部：「目前關注目標」提示列 ＋「◀ 上一檔」＋「純下拉點選（代號 名稱）」＋「下一檔 ▶」＋ 空白緩衝區避開 [Manage app]
         st.markdown("---")
@@ -521,11 +530,13 @@ def render_stock_tab(
         )
         btm_cur_label = next(
             (opt for opt in btm_options if opt.split()[0] == pure_ticker),
-            f"{pure_ticker} {btm_name_res}".strip() if (btm_name_res and btm_name_res != pure_ticker) else pure_ticker,
+            f"{pure_ticker} {btm_name_res}".strip()
+            if (btm_name_res and btm_name_res != pure_ticker)
+            else pure_ticker,
         )
         if btm_cur_label not in btm_options:
             btm_options = [btm_cur_label] + btm_options
-        btm_sel_idx = btm_options.index(btm_cur_label)
+        st.session_state["bottom_stock_selector"] = btm_cur_label
 
         focus_mkt = "指數" if pure_ticker.startswith("^") else "上市"
         try:
@@ -559,7 +570,6 @@ def render_stock_tab(
                 st.selectbox(
                     "關注標的",
                     options=btm_options,
-                    index=btm_sel_idx,
                     key="bottom_stock_selector",
                     on_change=on_bottom_selector_change_fn,
                     label_visibility="collapsed",
@@ -577,5 +587,6 @@ def render_stock_tab(
         st.markdown("<div style='height: 54px;'></div>", unsafe_allow_html=True)
     else:
         st.error(f"無法取得 {st.session_state.stock_id} 的資料，請確認輸入的代號是否正確。")
+
 
 ## EOF app_stock_view.py
