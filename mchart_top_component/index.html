@@ -298,6 +298,16 @@ html, body {
     } catch (e) {}
   }
 
+  function areLineListsEqual(listA, listB) {
+    if (!Array.isArray(listA) || !Array.isArray(listB)) return false;
+    if (listA.length !== listB.length) return false;
+    for (var i = 0; i < listA.length; i++) {
+      var a = listA[i] || {}, b = listB[i] || {};
+      if (String(a.id || "") !== String(b.id || "")) return false;
+    }
+    return true;
+  }
+
   function saveAndSyncTrendLines() {
     var nowTs = Date.now();
     setLocalState(state.pureTicker, state.trendLines, true, nowTs);
@@ -882,15 +892,17 @@ html, body {
     var cloudReady = Boolean(args.cloud_trend_ready);
     var loc = getLocalState(pureTicker);
 
-    // 智慧合併雲端與本機趨勢線：絕不讓尚未同步完成的空陣列洗掉本機剛畫好的線
-    if (cloudLines.length > 0) {
+    // 智慧合併雲端與本機線段：當本機標記 dirty（剛新增或刪除線段尚未收到包含該變更的 rerun 回傳）時，優先保留本機狀態不被舊雲端清單洗掉
+    if (loc.dirty) {
+      if (areLineListsEqual(cloudLines, loc.lines)) {
+        state.trendLines = cloudLines.slice();
+        setLocalState(pureTicker, state.trendLines, false, Date.now());
+      } else {
+        state.trendLines = loc.lines.slice();
+      }
+    } else if (cloudLines.length > 0) {
       state.trendLines = cloudLines.slice();
       setLocalState(pureTicker, state.trendLines, false, Date.now());
-    } else if (loc.dirty && loc.lines.length > 0) {
-      state.trendLines = loc.lines.slice();
-      setTimeout(function() {
-        sendComponentValue({ code: pureTicker, lines: state.trendLines, ts: loc.updatedAt || Date.now() });
-      }, 200);
     } else if (cloudReady) {
       state.trendLines = [];
       setLocalState(pureTicker, [], false, Date.now());
