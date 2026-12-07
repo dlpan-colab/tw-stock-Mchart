@@ -138,7 +138,7 @@ html, body {
     <div id="mc_tl_modal" class="tl-modal-mask">
       <div class="tl-modal-box">
         <div class="tl-modal-title" id="mc_tl_modal_title">刪除線段確認</div>
-        <div id="mc_tl_modal_desc" class="tl-modal-desc">確定要刪除此條線段嗎？</div>
+        <div class="tl-modal-desc" id="mc_tl_modal_desc">確定要刪除此條線段嗎？</div>
         <div class="tl-modal-btns">
           <button type="button" id="mc_tl_confirm_del" class="tl-btn-del">確定刪除</button>
           <button type="button" id="mc_tl_cancel_del" class="tl-btn-cancel">取消</button>
@@ -411,13 +411,10 @@ html, body {
     if (isNaN(x1) || isNaN(x2)) return null;
     if (tl.lineType === "sr") {
       if (y1 < yMin - 1e-9 || y1 > yMax + 1e-9) return null;
-      var sx0 = Math.max(r0, Math.min(x1, x2));
+      // 嚴格禁止支撐壓力線往該交易日（x1）左邊延伸，僅自 x1 起向右延伸至最近交易日 x2
+      var sx0 = Math.max(r0, x1);
       var sx1 = Math.min(r1, Math.max(x1, x2));
       if (sx1 < sx0 - 1e-9) return null;
-      if (Math.abs(sx1 - sx0) < 1e-6) {
-        sx0 = Math.max(r0, x1 - 0.35);
-        sx1 = Math.min(r1, x1 + 0.35);
-      }
       return { pA: { x: sx0, y: y1 }, pB: { x: sx1, y: y1 } };
     }
     if (x1 === x2) return null;
@@ -453,9 +450,10 @@ html, body {
       var seg = computeClippedLineSegment(tl, r0, r1, yMin, yMax);
       if (!seg) continue;
       var isSel = (state.selectedLineId && tl.id === state.selectedLineId);
+      // 支撐壓力線採藍色（#2563eb）、線寬粗 1 號（3.0）；一般趨勢線採黑色（#0f172a）、線寬 2.0
       var baseCol = isSr ? "#2563eb" : "#0f172a";
       var lineCol = isSel ? "#f59e0b" : baseCol;
-      var lineW = isSr ? (isSel ? 4.2 : 3.2) : (isSel ? 3.2 : 2.0);
+      var lineW = isSr ? (isSel ? 4.0 : 3.0) : (isSel ? 3.0 : 2.0);
       shapes.push({
         type: "line",
         xref: "x",
