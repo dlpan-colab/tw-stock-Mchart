@@ -1,7 +1,7 @@
 """
 frontend.py - 前端 HTML/CSS 渲染模組（主圖、指標、環境指標、籌碼與分點總入口）
-(依邏輯職責拆分為 frnt_broker.py、frnt_env_chip.py 與本主圖/指標渲染總入口，維持 100% 向後相容匯出，並新增官方標準雙向元件 render_top_chart_component 實現全平台無跨域阻擋趨勢線同步)
-版本: 202612051730
+(依邏輯職責拆分為 frnt_broker.py、frnt_env_chip.py 與本主圖/指標渲染總入口，維持 100% 向後相容匯出，並新增官方標準雙向元件 render_top_chart_component 實現全平台無跨域阻擋趨勢線同步，且將畫趨勢線挪至次行日期之下並新增粗藍色水平支撐壓力線功能)
+版本: 202612072156
 """
 
 import os
@@ -10,7 +10,7 @@ import pandas as pd
 import streamlit.components.v1 as components
 
 MODULE_NAME = "frontend"
-MODULE_VERSION = "202612051730"
+MODULE_VERSION = "202612072156"
 
 from frnt_broker import (
     COMMON_CSS,
@@ -21,7 +21,6 @@ from frnt_broker import (
     get_broker_daily_tab_html,
     get_broker_tab_html,
 )
-
 from frnt_env_chip import (
     SHARED_JS_HELPERS,
     _series_to_json_nullable,
@@ -48,7 +47,7 @@ function scheduleBlurParentInputs(){blurParentInputs();setTimeout(blurParentInpu
 """
 
 
-def get_legend_html(version_tag: str = "202612051730") -> str:
+def get_legend_html(version_tag: str = "202612072156") -> str:
     """
     【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
     1. 修改目的：依需求縮減頂部圖例區塊，僅保留 `📌 圖例說明： ▲ 周轉≥10% ｜ ▼ 周轉≥20%` 單行顯示，
@@ -58,8 +57,7 @@ def get_legend_html(version_tag: str = "202612051730") -> str:
     return """
     <div style="font-size:12px; color:#334155; background:#f1f5f9; padding:5px 8px; border-radius:5px; margin-bottom:4px; line-height:1.5;">
         <b>📌 圖例說明：</b>
-        <span style="color:#1e3799; font-weight:bold;">▲</span> 周轉≥10% ｜
-        <span style="color:#d4ac0d; font-weight:bold;">▼</span> 周轉≥20%
+        <span style="color:#1e3799; font-weight:bold;">▲</span> 周轉≥10% ｜ <span style="color:#d4ac0d; font-weight:bold;">▼</span> 周轉≥20%
     </div>
     """
 
@@ -79,7 +77,7 @@ def render_top_chart_component(
     """
     【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
     1. 修改目的：使用 Streamlit 官方標準雙向元件（`st.components.v1.declare_component`）渲染共用 K 線主圖，
-       當使用者在筆電或手機畫出或刪除趨勢線時，直接回傳 `{code, lines, ts}` 字典給 Python 後端存檔至雲端，
+       當使用者在筆電或手機畫出或刪除趨勢線／支撐壓力線時，直接回傳 `{code, lines, ts}` 字典給 Python 後端存檔至雲端，
        徹底免除跨域沙盒阻擋，且在 Streamlit Cloud、本機 Windows、Google Colab 全平台通用。
     2. 防呆防錯原因：若 `mchart_top_component` 目錄尚不存在則安全回傳 `None` 供上層退回舊版唯讀顯示。
     """
@@ -131,8 +129,8 @@ def get_top_chart_html(
     cloud_trend_ready: bool = False,
 ) -> str:
     """
-    【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
-    保留向後相容 HTML 字串輸出接口，供未啟用雙向元件目錄之環境備援呼叫。
+    【修訂說明 2026-12-07】【修改目的與防呆防錯原因】：
+    保留向後相容 HTML 字串輸出接口，同步將「畫趨勢線」挪至次行日期之下並新增粗藍色水平「畫支撐壓力線」功能。
     """
     n_pts = len(df)
     end_idx = n_pts - 1 if initial_end_idx is None else initial_end_idx
@@ -147,9 +145,11 @@ def get_top_chart_html(
     tpl = COMMON_CSS + """
     <style>
     .touch-plot-box .infolayer,.touch-plot-box .annotation-text-g,.touch-plot-box g.annotation{pointer-events:none!important}
-    .tl-toolbar{display:inline-flex;align-items:center;gap:6px;margin-left:8px;vertical-align:middle}
-    .tl-btn{font-size:11.5px;padding:1px 7px;border-radius:4px;border:1px solid #94a3b8;background:#fff;color:#1e293b;cursor:pointer;font-weight:600;line-height:1.35}
+    .tl-toolbar-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:3px 6px;margin-bottom:2px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:5px}
+    .tl-btn{font-size:11.5px;padding:2px 8px;border-radius:4px;border:1px solid #94a3b8;background:#fff;color:#1e293b;cursor:pointer;font-weight:600;line-height:1.35}
     .tl-btn.active{background:#0f172a;color:#fff;border-color:#0f172a}
+    .tl-btn-sr{border-color:#2563eb;color:#1d4ed8}
+    .tl-btn-sr.active{background:#2563eb;color:#fff;border-color:#1d4ed8}
     .tl-hint{font-size:11px;color:#0f172a;font-weight:bold}
     .tl-modal-mask{position:absolute;inset:0;background:rgba(15,23,42,0.35);display:none;align-items:center;justify-content:center;z-index:2000}
     .tl-modal-box{background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:12px 16px;box-shadow:0 8px 24px rgba(15,23,42,0.22);max-width:290px;width:86%;text-align:center}
@@ -161,13 +161,14 @@ def get_top_chart_html(
     </style>
     <div class="frame-root" id="__CID___root">
         <div id="__CID___info1" class="pane-info-bar" style="margin-bottom:2px;">正在載入...</div>
+        <div id="__CID___tl_bar" class="tl-toolbar-row"></div>
         <div id="__CID___top" class="touch-plot-box" style="height:__TOP_H__px;">
             <div id="__CID___line_x" class="sync-crosshair-line"></div>
             <div id="__CID___line_y" class="sync-price-line"></div>
             <div id="__CID___tl_modal" class="tl-modal-mask">
                 <div class="tl-modal-box">
-                    <div class="tl-modal-title">刪除趨勢線確認</div>
-                    <div id="__CID___tl_modal_desc" class="tl-modal-desc">確定要刪除此條趨勢線嗎？</div>
+                    <div class="tl-modal-title" id="__CID___tl_modal_title">刪除線段確認</div>
+                    <div id="__CID___tl_modal_desc" class="tl-modal-desc">確定要刪除此條線段嗎？</div>
                     <div class="tl-modal-btns">
                         <button type="button" id="__CID___tl_confirm_del" class="tl-btn-del">確定刪除</button>
                         <button type="button" id="__CID___tl_cancel_del" class="tl-btn-cancel">取消</button>
@@ -185,15 +186,14 @@ def get_top_chart_html(
     var weatherItems=(weatherObj&&Array.isArray(weatherObj.items))?weatherObj.items:[];
     var totalPoints=dates.length,initEnd=__INIT_END__,targetDays=Number(__DISP_DAYS__)||20;
     var currentR0=Math.max(0,initEnd-targetDays+1)-0.5,currentR1=initEnd+0.5,isUpdating=false;
-    var rootEl=document.getElementById('__CID___root'),elTop=document.getElementById('__CID___top'),info1=document.getElementById('__CID___info1');
+    var rootEl=document.getElementById('__CID___root'),elTop=document.getElementById('__CID___top'),info1=document.getElementById('__CID___info1'),tlBarEl=document.getElementById('__CID___tl_bar');
     var lineX=document.getElementById('__CID___line_x'),lineY=document.getElementById('__CID___line_y');
-    var modalEl=document.getElementById('__CID___tl_modal'),modalDescEl=document.getElementById('__CID___tl_modal_desc');
+    var modalEl=document.getElementById('__CID___tl_modal'),modalTitleEl=document.getElementById('__CID___tl_modal_title'),modalDescEl=document.getElementById('__CID___tl_modal_desc');
     var btnConfirmDel=document.getElementById('__CID___tl_confirm_del'),btnCancelDel=document.getElementById('__CID___tl_cancel_del');
     bindNoLongPress(elTop);
     var baseAnns=Array.isArray(pTop.layout.annotations)?pTop.layout.annotations.slice():[];
     var baseShapes=Array.isArray(pTop.layout.shapes)?pTop.layout.shapes.slice():[];
     if(weatherEnabled){baseShapes.push({type:'rect',xref:'paper',x0:0,x1:1,yref:'paper',y0:-0.235,y1:-0.088,fillcolor:'rgba(226,232,240,0.92)',line:{color:'rgba(148,163,184,0.95)',width:1}});}
-
     function resolvePureTicker(){var titleTxt='';
         try{if(pTop&&pTop.layout&&pTop.layout.title){titleTxt=typeof pTop.layout.title==='string'?pTop.layout.title:(pTop.layout.title.text||'');}}catch(e){}
         var cleanTitle=String(titleTxt).replace(/<[^>]*>/g,' ');
@@ -213,20 +213,14 @@ def get_top_chart_html(
     try{var rawSaved=window.localStorage.getItem(stockKey);
         if(rawSaved){var parsed=JSON.parse(rawSaved);if(Array.isArray(parsed))localLines=parsed;}
     }catch(e){}
-
-    if(useCloudAuth){
-        trendLines=cloudLines.slice();
+    if(useCloudAuth){trendLines=cloudLines.slice();
         try{window.localStorage.setItem(stockKey,JSON.stringify(trendLines));}catch(e){}
-    }else if(localLines.length>0){
-        trendLines=localLines.slice();
-    }else{
-        trendLines=[];
+    }else if(localLines.length>0){trendLines=localLines.slice();
+    }else{trendLines=[];
     }
-
-    var drawMode=false,pendingPt=null,selectedLineId=null,lastFocusIdx=initEnd;
+    var drawMode='',pendingPt=null,selectedLineId=null,lastFocusIdx=initEnd;
     var downClientX=0,downClientY=0,lastTouchTime=0,lastTapHandledAt=0;
     function saveTrendLines(){try{window.localStorage.setItem(stockKey,JSON.stringify(trendLines));}catch(e){}}
-
     function resolveWeatherRowIcons(it){if(!it)return{t:'',r:''};
         var t=(it.temp_icon!==undefined&&it.temp_icon!==null)?String(it.temp_icon):'';
         var r=(it.rain_icon!==undefined&&it.rain_icon!==null)?String(it.rain_icon):'';
@@ -259,7 +253,6 @@ def get_top_chart_html(
         }
         return anns;
     }
-
     function pushTopH(){if(!rootEl)return;
         var h=Math.ceil(rootEl.scrollHeight)+8;
         if(window.parent&&window.parent!==window){window.parent.postMessage({isStreamlitMessage:true,type:"streamlit:setFrameHeight",height:h},"*");
@@ -277,9 +270,17 @@ def get_top_chart_html(
         var vBot=vMax>0?-vMax*0.06:-50;
         return{p:[pMin-pad,pMax+pad],v:[vBot,vTop]};
     }
-
-    function computeClippedLineSegment(tl,r0,r1,yMin,yMax){var x1=Number(tl.idx1),y1=Number(tl.y1),x2=Number(tl.idx2),y2=Number(tl.y2);
-        if(isNaN(x1)||isNaN(x2)||x1===x2)return null;
+    function computeClippedLineSegment(tl,r0,r1,yMin,yMax){var x1=Number(tl.idx1),y1=Number(tl.y1);
+        var x2=(tl.lineType==='sr'&&totalPoints>0)?(totalPoints-1):Number(tl.idx2);
+        var y2=(tl.lineType==='sr')?y1:Number(tl.y2);
+        if(isNaN(x1)||isNaN(x2))return null;
+        if(tl.lineType==='sr'){if(y1<yMin-1e-9||y1>yMax+1e-9)return null;
+            var sx0=Math.max(r0,Math.min(x1,x2)),sx1=Math.min(r1,Math.max(x1,x2));
+            if(sx1<sx0-1e-9)return null;
+            if(Math.abs(sx1-sx0)<1e-6){sx0=Math.max(r0,x1-0.35);sx1=Math.min(r1,x1+0.35);}
+            return{pA:{x:sx0,y:y1},pB:{x:sx1,y:y1}};
+        }
+        if(x1===x2)return null;
         var m=(y2-y1)/(x2-x1);
         var pts=[];
         function addUnique(px,py){for(var k=0;k<pts.length;k++){if(Math.abs(pts[k].x-px)<1e-6&&Math.abs(pts[k].y-py)<1e-6)return;}
@@ -298,20 +299,23 @@ def get_top_chart_html(
         pts.sort(function(a,b){return a.x-b.x;});
         return{pA:pts[0],pB:pts[pts.length-1]};
     }
-
     function buildAllShapes(r0,r1,pRange){var shapes=baseShapes.slice();
         var yMin=Number(pRange[0]),yMax=Number(pRange[1]);
         for(var i=0;i<trendLines.length;i++){var tl=trendLines[i];
+            var isSr=(tl.lineType==='sr');
             var seg=computeClippedLineSegment(tl,r0,r1,yMin,yMax);
             if(!seg)continue;
             var isSel=(selectedLineId&&tl.id===selectedLineId);
-            var lineCol=isSel?'#f59e0b':'#0f172a';
+            var baseCol=isSr?'#2563eb':'#0f172a';
+            var lineCol=isSel?'#f59e0b':baseCol;
+            var lineW=isSr?(isSel?4.2:3.2):(isSel?3.2:2.0);
             shapes.push({type:'line',xref:'x',yref:'y',x0:seg.pA.x,y0:seg.pA.y,x1:seg.pB.x,y1:seg.pB.y,
-                line:{color:lineCol,width:isSel?3.2:2.0,dash:'solid'}
+                line:{color:lineCol,width:lineW,dash:'solid'}
             });
             var spanX=Math.max(0.18,(r1-r0)*0.008);
             var spanY=Math.max(0.05,(yMax-yMin)*0.015);
-            [ {ix:tl.idx1,iy:tl.y1}, {ix:tl.idx2,iy:tl.y2} ].forEach(function(pt){if(pt.ix>=r0&&pt.ix<=r1){shapes.push({type:'circle',xref:'x',yref:'y',
+            var anchorPts=isSr?[ {ix:tl.idx1,iy:tl.y1} ]:[ {ix:tl.idx1,iy:tl.y1}, {ix:tl.idx2,iy:tl.y2} ];
+            anchorPts.forEach(function(pt){if(pt.ix>=r0&&pt.ix<=r1){shapes.push({type:'circle',xref:'x',yref:'y',
                         x0:pt.ix-spanX,x1:pt.ix+spanX,y0:pt.iy-spanY,y1:pt.iy+spanY,
                         fillcolor:lineCol,line:{color:'#ffffff',width:1}
                     });
@@ -327,12 +331,10 @@ def get_top_chart_html(
         }
         return shapes;
     }
-
     function refreshTopShapes(){if(!elTop||!elTop._fullLayout)return;
         var vb=calcBounds(currentR0,currentR1);
         Plotly.relayout(elTop,{shapes:buildAllShapes(currentR0,currentR1,vb.p)});
     }
-
     function pointToSegmentDistPx(px,py,ax,ay,bx,by){var dx=bx-ax,dy=by-ay;
         var lenSq=dx*dx+dy*dy;
         var t=lenSq>0?(((px-ax)*dx+(py-ay)*dy)/lenSq):0;
@@ -340,7 +342,6 @@ def get_top_chart_html(
         var projX=ax+t*dx,projY=ay+t*dy;
         return Math.hypot(px-projX,py-projY);
     }
-
     function findHitTrendLine(relX,relY){if(!elTop||!elTop._fullLayout||trendLines.length===0)return null;
         var xa=elTop._fullLayout.xaxis,ya=elTop._fullLayout.yaxis;
         if(!xa||!ya||typeof xa.c2p!=='function'||typeof ya.c2p!=='function')return null;
@@ -357,12 +358,16 @@ def get_top_chart_html(
         }
         return bestLine;
     }
-
     function openDeleteModal(tl){if(!tl||!modalEl)return;
         selectedLineId=tl.id;
         refreshTopShapes();
-        var kindTxt=(tl.kind==='high')?'最高點':'最低點';
-        if(modalDescEl){modalDescEl.innerHTML='確定要刪除「<b>'+tl.d1+'</b> ('+fmtNum(tl.y1)+') 至 <b>'+tl.d2+'</b> ('+fmtNum(tl.y2)+')」之'+kindTxt+'趨勢線嗎？';
+        var isSr=(tl.lineType==='sr');
+        if(modalTitleEl)modalTitleEl.textContent=isSr?'刪除支撐壓力線確認':'刪除趨勢線確認';
+        if(modalDescEl){if(isSr){var srLabel=(tl.kind==='high')?'水平壓力線（最高價）':'水平支撐線（最低價）';
+                modalDescEl.innerHTML='確定要刪除自「<b>'+tl.d1+'</b> ('+fmtNum(tl.y1)+')」起算至最近交易日之'+srLabel+'嗎？';
+            }else{var kindTxt=(tl.kind==='high')?'最高點':'最低點';
+                modalDescEl.innerHTML='確定要刪除「<b>'+tl.d1+'</b> ('+fmtNum(tl.y1)+') 至 <b>'+tl.d2+'</b> ('+fmtNum(tl.y2)+')」之'+kindTxt+'趨勢線嗎？';
+            }
         }
         modalEl.style.display='flex';
     }
@@ -381,7 +386,6 @@ def get_top_chart_html(
             closeDeleteModal();
         });
     }
-
     function handleChartTap(clientX,clientY){if(!elTop||!elTop._fullLayout)return;
         var nowTs=Date.now();
         if(nowTs-lastTapHandledAt<160)return;
@@ -393,8 +397,24 @@ def get_top_chart_html(
         var pL=xa._offset??44,pLen=xa._length??(rect.width-pL-4);
         var pT=ya._offset??28,pH=ya._length??(rect.height-pT-28);
         if(relX<pL||relX>pL+pLen||relY<pT||relY>pT+pH)return;
-
-        if(drawMode){var idx=Math.round(xa.p2c(relX-pL));
+        if(drawMode==='sr'){var idxSr=Math.round(xa.p2c(relX-pL));
+            if(idxSr<0||idxSr>=totalPoints)return;
+            var clickPriceSr=ya.p2c(relY-pT);
+            var hiSr=Number(highs[idxSr]),loSr=Number(lows[idxSr]);
+            if(isNaN(hiSr)||isNaN(loSr))return;
+            var isAbove=(clickPriceSr>=((hiSr+loSr)/2.0));
+            var srY=isAbove?hiSr:loSr;
+            var srKind=isAbove?'high':'low';
+            var lastIdx=Math.max(idxSr,totalPoints-1);
+            trendLines.push({id:'sr_'+Date.now()+'_'+Math.floor(Math.random()*1000),lineType:'sr',idx1:idxSr,y1:srY,d1:dates[idxSr],idx2:lastIdx,y2:srY,d2:dates[lastIdx]||dates[idxSr],kind:srKind});
+            saveTrendLines();
+            pendingPt=null;
+            drawMode='';
+            refreshTopShapes();
+            renderToolbar();
+            return;
+        }
+        if(drawMode==='trend'){var idx=Math.round(xa.p2c(relX-pL));
             if(idx<0||idx>=totalPoints)return;
             var clickPrice=ya.p2c(relY-pT);
             var hi=Number(highs[idx]),lo=Number(lows[idx]);
@@ -404,10 +424,11 @@ def get_top_chart_html(
             var snapKind=chooseHigh?'high':'low';
             if(!pendingPt||pendingPt.idx===idx){pendingPt={idx:idx,y:snapY,kind:snapKind,date:dates[idx]};
                 refreshTopShapes();
-                renderInfo(lastFocusIdx);
+                renderToolbar();
                 return;
             }
             var newLine={id:'tl_'+Date.now()+'_'+Math.floor(Math.random()*1000),
+                lineType:'trend',
                 idx1:pendingPt.idx,y1:pendingPt.y,d1:pendingPt.date,
                 idx2:idx,y2:snapY,d2:dates[idx],
                 kind:snapKind
@@ -415,16 +436,26 @@ def get_top_chart_html(
             trendLines.push(newLine);
             saveTrendLines();
             pendingPt=null;
-            drawMode=false;
+            drawMode='';
             refreshTopShapes();
-            renderInfo(lastFocusIdx);
+            renderToolbar();
             return;
         }
-
         var hitLine=findHitTrendLine(relX,relY);
         if(hitLine){openDeleteModal(hitLine);}
     }
-
+    function renderToolbar(){if(!tlBarEl)return;
+        var isTrendActive=(drawMode==='trend'),isSrActive=(drawMode==='sr');
+        var hintTxt='';
+        if(isTrendActive){hintTxt=pendingPt?('<span class="tl-hint">已選第1點('+pendingPt.date+' '+(pendingPt.kind==='high'?'高':'低')+fmtNum(pendingPt.y)+')，請左右鍵點第2日高/低點</span>'):'<span class="tl-hint">請左右鍵點選第1日高/低點</span>';}
+        else if(isSrActive){hintTxt='<span class="tl-hint" style="color:#1d4ed8;">請點選交易日上方(畫最高價壓力線)或下方(畫最低價支撐線)</span>';}
+        tlBarEl.innerHTML='<button type="button" id="__CID___btn_tl" class="tl-btn'+(isTrendActive?' active':'')+'">'+(isTrendActive?'✖ 取消趨勢線':'📐 畫趨勢線')+'</button>'+'<button type="button" id="__CID___btn_sr" class="tl-btn tl-btn-sr'+(isSrActive?' active':'')+'">'+(isSrActive?'✖ 取消支撐壓力':'📏 畫支撐壓力線')+'</button>'+hintTxt;
+        var btnTl=document.getElementById('__CID___btn_tl');
+        if(btnTl){btnTl.onclick=function(ev){ev.stopPropagation();drawMode=isTrendActive?'':'trend';pendingPt=null;refreshTopShapes();renderToolbar();pushTopH();};}
+        var btnSr=document.getElementById('__CID___btn_sr');
+        if(btnSr){btnSr.onclick=function(ev){ev.stopPropagation();drawMode=isSrActive?'':'sr';pendingPt=null;refreshTopShapes();renderToolbar();pushTopH();};}
+        pushTopH();
+    }
     function renderInfo(idx){if(idx<0||idx>=totalPoints)return;
         lastFocusIdx=idx;
         var d=dates[idx],c=closes[idx],o=opens[idx],h=highs[idx],l=lows[idx],prev=idx>0?closes[idx-1]:o;
@@ -437,22 +468,9 @@ def get_top_chart_html(
             }
         }
         var maHtml='<span style="color:#2563eb;font-weight:bold;">MA5:'+fmtNum(ma5s[idx])+'</span> <span style="color:#ca8a04;font-weight:bold;">MA20:'+fmtNum(ma20s[idx])+'</span> <span style="color:#9b59b6;font-weight:bold;">MA60:'+fmtNum(ma60s[idx])+'</span>';
-        var hintTxt='';
-        if(drawMode){hintTxt=pendingPt?(' <span class="tl-hint">已選第1點('+pendingPt.date+' '+(pendingPt.kind==='high'?'高':'低')+fmtNum(pendingPt.y)+')，請左右鍵點第2日高/低點</span>'):' <span class="tl-hint">請左右鍵點選第1日高/低點</span>';
-        }
-        var toolHtml='<span class="tl-toolbar"><button type="button" id="__CID___btn_tl" class="tl-btn'+(drawMode?' active':'')+'">'+(drawMode?'✖ 取消畫線':'📐 畫趨勢線')+'</button>'+hintTxt+'</span>';
-        info1.innerHTML='<span class="tag-lbl"><b>'+d+'</b></span>開:<span class="'+(o>prev?'val-up':(o<prev?'val-dn':''))+'">'+fmtNum(o)+'</span> 高:<span class="'+(h>prev?'val-up':(h<prev?'val-dn':''))+'">'+fmtNum(h)+'</span> 低:<span class="'+(l>prev?'val-up':(l<prev?'val-dn':''))+'">'+fmtNum(l)+'</span> 收:<span class="'+cls+'">'+fmtNum(c)+' ('+(diff>0?'+':'')+fmtNum(diff)+', '+(pct>0?'+':'')+fmtNum(pct)+'%)</span> 量:'+fmtNum(vols[idx],0)+'張 <span class="tag-lbl"><b>換手:'+fmtNum(turnovers[idx])+'%</b></span> '+maHtml+wHtml+toolHtml;
-        var btnTl=document.getElementById('__CID___btn_tl');
-        if(btnTl){btnTl.onclick=function(ev){ev.stopPropagation();
-                drawMode=!drawMode;
-                pendingPt=null;
-                refreshTopShapes();
-                renderInfo(lastFocusIdx);
-            };
-        }
-        pushTopH();
+        info1.innerHTML='<span class="tag-lbl"><b>'+d+'</b></span>開:<span class="'+(o>prev?'val-up':(o<prev?'val-dn':''))+'">'+fmtNum(o)+'</span> 高:<span class="'+(h>prev?'val-up':(h<prev?'val-dn':''))+'">'+fmtNum(h)+'</span> 低:<span class="'+(l>prev?'val-up':(l<prev?'val-dn':''))+'">'+fmtNum(l)+'</span> 收:<span class="'+cls+'">'+fmtNum(c)+' ('+(diff>0?'+':'')+fmtNum(diff)+', '+(pct>0?'+':'')+fmtNum(pct)+'%)</span> 量:'+fmtNum(vols[idx],0)+'張 <span class="tag-lbl"><b>換手:'+fmtNum(turnovers[idx])+'%</b></span> '+maHtml+wHtml;
+        renderToolbar();
     }
-
     var b0=calcBounds(currentR0,currentR1);
     var baseTopH=Number(__TOP_H__)||296;
     pTop.layout.height=weatherEnabled?(baseTopH+18):baseTopH;
@@ -527,8 +545,7 @@ def get_top_chart_html(
         elTop.addEventListener('touchstart',onMove,{passive:true});elTop.addEventListener('touchend',onRelease,{passive:true});
         elTop.addEventListener('touchcancel',onRelease,{passive:true});elTop.addEventListener('mouseup',onRelease,true);
         elTop.addEventListener('mouseleave',onLeave);
-    });
-    })();</script>"""
+    });})();</script>"""
     return (tpl.replace("__CID__", chart_id).replace("__HELPERS__", TOP_JS_HELPERS).replace("__TOP_H__", str(top_height))
             .replace("__P_TOP__", fig_top.to_json()).replace("__DATES__", json.dumps(dates_list))
             .replace("__OPENS__", json.dumps(df['Open'].tolist())).replace("__HIGHS__", json.dumps(df['High'].tolist()))
@@ -611,8 +628,7 @@ def get_tech_tab_html(
         function onLeave(){lineTech.style.display='none';broadcastToSiblings({type:'MCHART_SYNC_FOCUS',idx:-1,showLine:false});}
         elTech.addEventListener('mousemove',onMove);elTech.addEventListener('touchmove',onMove,{passive:true});
         elTech.addEventListener('touchstart',onMove,{passive:true});elTech.addEventListener('mouseleave',onLeave);
-    });
-    })();</script>"""
+    });})();</script>"""
     return (tpl.replace("__CID__", chart_id).replace("__HELPERS__", SHARED_JS_HELPERS).replace("__TECH_H__", str(tech_height))
             .replace("__P_TECH__", fig_tech.to_json()).replace("__DATES__", json.dumps(dates_list))
             .replace("__KS__", json.dumps(df['K'].fillna(0).tolist() if 'K' in df.columns else [0] * n_pts))
@@ -628,5 +644,6 @@ def get_tech_tab_html(
             .replace("__BIAS1200__", _series_to_json_nullable(df, 'BIAS_1200', n_pts))
             .replace("__DISP_DAYS__", str(initial_disp_days)).replace("__INIT_END__", str(end_idx))
             )
+
 
 ## EOF frontend.py
