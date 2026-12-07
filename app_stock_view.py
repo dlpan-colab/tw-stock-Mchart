@@ -1,7 +1,7 @@
 """
 app_stock_view.py - 主頁籤 2「📈 個股」介面渲染模組
-(自 app.py 依邏輯職責拆分，維持上下雙複合選單、共用主圖與五大子頁籤互動機制，並整合四鍵同列、獨立代號輸入框與官方雙向元件輕量 trend_lines.json 跨裝置雲端同步及舊資料庫自動救援對齊，並修正上下雙下拉選單移除 index 與 key 並存衝突以確保點選立即切換標的並置頂)
-版本: 202612061937
+(自 app.py 依邏輯職責拆分，維持上下雙複合選單、共用主圖與五大子頁籤互動機制，並整合四鍵同列、獨立代號輸入框與官方雙向元件輕量 trend_lines.json 跨裝置雲端同步及舊資料庫自動救援對齊，修正上下雙下拉選單移除 index 與 key 並存衝突以確保點選立即切換標的並置頂，並於代號輸入框旁新增「🔍 查詢」按鈕供手機點擊立即跳轉)
+版本: 202612071059
 """
 
 import re
@@ -41,19 +41,18 @@ from ftch_vix import (
 )
 
 MODULE_NAME = "app_stock_view"
-MODULE_VERSION = "202612061937"
+MODULE_VERSION = "202612071059"
 
 
-def _on_direct_code_input_change():
+def _apply_direct_code_query() -> bool:
     """
-    【修訂說明 2026-11-26】【修改目的與防呆防錯原因】：
-    1. 修改目的：獨立 `st.text_input` 輸入股票或指數代號按 Enter 送出時，自動轉大寫並透過 `app.resolve_ticker_code` 正規化後切換 `st.session_state.stock_id`，並設定 `clear_direct_code_input = True` 供下一輪渲染前安全清空輸入框。
-    2. 防呆防錯原因：嚴禁於 `on_change` 回呼內直接改寫已綁定之 `st.session_state.direct_stock_code_input`，
-       避免觸發 `StreamlitWidgetAlreadyInstantiatedError` 導致切換標的失敗。
+    【修訂說明 2026-12-07】【修改目的與防呆防錯原因】：
+    1. 修改目的：供 `st.text_input` 的 `on_change` 與右側「🔍 查詢」按鈕共用，將輸入之股票或指數代號自動轉大寫並透過 `app.resolve_ticker_code` 正規化後切換 `st.session_state.stock_id`、設 `promote_to_top = True` 置頂，並標記 `clear_direct_code_input = True` 於下一輪渲染前安全清空輸入框。
+    2. 防呆防錯原因：嚴禁於回呼內直接改寫已綁定之 `st.session_state.direct_stock_code_input`，避免觸發 `StreamlitWidgetAlreadyInstantiatedError` 導致切換標的失敗；若輸入框為空則回傳 False 不動作。
     """
     raw_txt = str(st.session_state.get("direct_stock_code_input", "") or "").strip()
     if not raw_txt:
-        return
+        return False
     token = raw_txt.split()[0]
     from app import resolve_ticker_code
     new_code = resolve_ticker_code(token)
@@ -62,6 +61,12 @@ def _on_direct_code_input_change():
         st.session_state.promote_to_top = True
         st.session_state.confirm_clear_all = False
         st.session_state.clear_direct_code_input = True
+        return True
+    return False
+
+
+def _on_direct_code_input_change():
+    _apply_direct_code_query()
 
 
 def render_stock_tab(
@@ -73,12 +78,10 @@ def render_stock_tab(
     get_figures_fn,
 ):
     """
-    【修訂說明 2026-12-06】【修改目的與防呆防錯原因】：
+    【修訂說明 2026-12-07】【修改目的與防呆防錯原因】：
     1. 修改目的：
-       - 於渲染頂部 `top_stock_selector` 與底部 `bottom_stock_selector` 前，先將 `st.session_state["top_stock_selector"]`
-         及 `st.session_state["bottom_stock_selector"]` 對齊當前標的顯示標籤，並移除 `st.selectbox(..., index=...)` 參數，
-         解決同時傳入 `index` 與 `key` 導致下拉選單點選目標後未觸發切換圖表及未置頂之狀態覆蓋衝突。
-       - 保留趨勢線雲端同步與所有多空技術、籌碼、分點、環境指標功能 100% 不變。
+       - 於第 2 列「獨立代號輸入框」旁新增「🔍 查詢」按鈕（三欄並排：`[輸入代號框]` ＋ `[🔍 查詢]` ＋ `[清除查詢個股紀錄]`），解決手機瀏覽器輸入代號後虛擬鍵盤僅失焦而未觸發桌面 Enter 事件導致無法跳轉的問題。
+       - 維持上下雙下拉選單對齊 `session_state` 並移除 `index` 參數、趨勢線雲端同步與所有多空技術、籌碼、分點、環境指標功能 100% 不變。
     2. 防呆防錯原因：確保選單預設選項永遠存在於 `options` 內，避免 Streamlit 拋出不在選項清單之例外。
     """
     auth_st = cloud_sync.get_auth_status()
@@ -158,20 +161,24 @@ def render_stock_tab(
                     st.session_state.confirm_clear_all = False
                     st.rerun()
 
-    # 第 2 列：左側「獨立代號輸入框（防 Android 鍵盤游標反轉）」＋ 右側「清除查詢個股紀錄」
+    # 第 2 列：「獨立代號輸入框」＋「🔍 查詢按鈕（手機免按 Enter 直接跳轉）」＋「清除查詢個股紀錄」
     if st.session_state.pop("clear_direct_code_input", False):
         st.session_state.direct_stock_code_input = ""
     with st.container():
         st.markdown("<div class='settings-btn-row-anchor'></div>", unsafe_allow_html=True)
-        col_code_box, col_clr_hist = st.columns([1, 1])
+        col_code_box, col_query_btn, col_clr_hist = st.columns([1.15, 0.65, 1.2])
         with col_code_box:
             st.text_input(
                 "輸入代號查詢",
                 key="direct_stock_code_input",
                 on_change=_on_direct_code_input_change,
-                placeholder="輸入代號按Enter (如 2330, 00632R)",
+                placeholder="輸入代號 (如 2330, 00632R)",
                 label_visibility="collapsed",
             )
+        with col_query_btn:
+            if st.button("🔍 查詢", key="btn_direct_code_query", use_container_width=True):
+                if _apply_direct_code_query():
+                    st.rerun()
         with col_clr_hist:
             if st.button("清除查詢個股紀錄", key="btn_clear_stock_history_row", use_container_width=True):
                 st.session_state.confirm_clear_all = False
