@@ -265,6 +265,22 @@ html, body {
     eventsBound: false
   };
 
+  // 【修訂說明 2026-12-07】【修改目的與防呆防錯原因】：
+  // 同時檢查 lineType === "sr" 或 id 以 "sr_" 開頭，確保後端序列化白名單濾除自訂 lineType 後仍 100% 識別為水平支撐壓力線。
+  function isSrLine(tl) {
+    if (!tl) return false;
+    return (tl.lineType === "sr") || (String(tl.id || "").indexOf("sr_") === 0);
+  }
+
+  function normalizeTrendLines(list) {
+    if (!Array.isArray(list)) return [];
+    return list.map(function(item) {
+      var copy = Object.assign({}, item);
+      if (isSrLine(copy)) copy.lineType = "sr";
+      return copy;
+    });
+  }
+
   function getLocalState(ticker) {
     var key = "mchart_tlines_v3_" + ticker;
     var legacyKey = "mchart_tlines_v2_" + ticker;
@@ -273,14 +289,14 @@ html, body {
       if (raw) {
         var obj = JSON.parse(raw);
         if (obj && Array.isArray(obj.lines)) {
-          return { lines: obj.lines, dirty: Boolean(obj.dirty), updatedAt: Number(obj.updatedAt || 0) };
+          return { lines: normalizeTrendLines(obj.lines), dirty: Boolean(obj.dirty), updatedAt: Number(obj.updatedAt || 0) };
         }
       }
       var legRaw = window.localStorage.getItem(legacyKey);
       if (legRaw) {
         var legArr = JSON.parse(legRaw);
         if (Array.isArray(legArr) && legArr.length > 0) {
-          return { lines: legArr, dirty: true, updatedAt: Date.now() };
+          return { lines: normalizeTrendLines(legArr), dirty: true, updatedAt: Date.now() };
         }
       }
     } catch (e) {}
@@ -291,7 +307,7 @@ html, body {
     var key = "mchart_tlines_v3_" + ticker;
     try {
       window.localStorage.setItem(key, JSON.stringify({
-        lines: lines || [],
+        lines: normalizeTrendLines(lines),
         dirty: Boolean(dirty),
         updatedAt: Number(updatedAt || Date.now())
       }));
@@ -310,6 +326,7 @@ html, body {
 
   function saveAndSyncTrendLines() {
     var nowTs = Date.now();
+    state.trendLines = normalizeTrendLines(state.trendLines);
     setLocalState(state.pureTicker, state.trendLines, true, nowTs);
     sendComponentValue({
       code: state.pureTicker,
@@ -415,11 +432,12 @@ html, body {
   }
 
   function computeClippedLineSegment(tl, r0, r1, yMin, yMax) {
+    var srFlag = isSrLine(tl);
     var x1 = Number(tl.idx1), y1 = Number(tl.y1);
-    var x2 = (tl.lineType === "sr" && state.totalPoints > 0) ? (state.totalPoints - 1) : Number(tl.idx2);
-    var y2 = (tl.lineType === "sr") ? y1 : Number(tl.y2);
+    var x2 = (srFlag && state.totalPoints > 0) ? (state.totalPoints - 1) : Number(tl.idx2);
+    var y2 = srFlag ? y1 : Number(tl.y2);
     if (isNaN(x1) || isNaN(x2)) return null;
-    if (tl.lineType === "sr") {
+    if (srFlag) {
       if (y1 < yMin - 1e-9 || y1 > yMax + 1e-9) return null;
       // 嚴格禁止支撐壓力線往該交易日（x1）左邊延伸，僅自 x1 起向右延伸至最近交易日 x2
       var sx0 = Math.max(r0, x1);
@@ -456,14 +474,14 @@ html, body {
     var yMin = Number(pRange[0]), yMax = Number(pRange[1]);
     for (var i = 0; i < state.trendLines.length; i++) {
       var tl = state.trendLines[i];
-      var isSr = (tl.lineType === "sr");
+      var srFlag = isSrLine(tl);
       var seg = computeClippedLineSegment(tl, r0, r1, yMin, yMax);
       if (!seg) continue;
       var isSel = (state.selectedLineId && tl.id === state.selectedLineId);
       // 支撐壓力線採藍色（#2563eb）、線寬粗 1 號（3.0）；一般趨勢線採黑色（#0f172a）、線寬 2.0
-      var baseCol = isSr ? "#2563eb" : "#0f172a";
+      var baseCol = srFlag ? "#2563eb" : "#0f172a";
       var lineCol = isSel ? "#f59e0b" : baseCol;
-      var lineW = isSr ? (isSel ? 4.0 : 3.0) : (isSel ? 3.0 : 2.0);
+      var lineW = srFlag ? (isSel ? 4.0 : 3.0) : (isSel ? 3.0 : 2.0);
       shapes.push({
         type: "line",
         xref: "x",
@@ -476,7 +494,7 @@ html, body {
       });
       var spanX = Math.max(0.18, (r1 - r0) * 0.008);
       var spanY = Math.max(0.05, (yMax - yMin) * 0.015);
-      var anchorPts = isSr ? [{ ix: tl.idx1, iy: tl.y1 }] : [{ ix: tl.idx1, iy: tl.y1 }, { ix: tl.idx2, iy: tl.y2 }];
+      var anchorPts = srFlag ? [{ ix: tl.idx1, iy: tl.y1 }] : [{ ix: tl.idx1, iy: tl.y1 }, { ix: tl.idx2, iy: tl.y2 }];
       anchorPts.forEach(function(pt) {
         if (pt.ix >= r0 && pt.ix <= r1) {
           shapes.push({
@@ -549,12 +567,12 @@ html, body {
     if (!tl || !modalEl) return;
     state.selectedLineId = tl.id;
     refreshTopShapes();
-    var isSr = (tl.lineType === "sr");
+    var srFlag = isSrLine(tl);
     if (modalTitleEl) {
-      modalTitleEl.textContent = isSr ? "刪除支撐壓力線確認" : "刪除趨勢線確認";
+      modalTitleEl.textContent = srFlag ? "刪除支撐壓力線確認" : "刪除趨勢線確認";
     }
     if (modalDescEl) {
-      if (isSr) {
+      if (srFlag) {
         var srLabel = (tl.kind === "high") ? "水平壓力線（最高價）" : "水平支撐線（最低價）";
         modalDescEl.innerHTML = "確定要刪除自「<b>" + tl.d1 + "</b> (" + fmtNum(tl.y1) + ")」起算至最近交易日之" + srLabel + "嗎？";
       } else {
@@ -888,7 +906,7 @@ html, body {
     }
     state.totalPoints = state.dates.length;
 
-    var cloudLines = Array.isArray(args.initial_trend_lines) ? args.initial_trend_lines : [];
+    var cloudLines = normalizeTrendLines(Array.isArray(args.initial_trend_lines) ? args.initial_trend_lines : []);
     var cloudReady = Boolean(args.cloud_trend_ready);
     var loc = getLocalState(pureTicker);
 
