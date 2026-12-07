@@ -4,67 +4,141 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
 <style>
-  html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif; }
-  .frame-root { width: 100%; box-sizing: border-box; }
-  .pane-info-bar {
-    font-size: 12px; color: #1e293b; background: #f8fafc; border: 1px solid #e2e8f0;
-    border-radius: 5px; padding: 4px 8px; line-height: 1.45; white-space: normal; word-break: break-word;
-  }
-  .tag-lbl { color: #334155; margin-right: 3px; }
-  .val-up { color: #dc2626; font-weight: 700; }
-  .val-dn { color: #16a34a; font-weight: 700; }
-  .touch-plot-box {
-    position: relative; width: 100%; touch-action: pan-y; user-select: none; -webkit-user-select: none;
-  }
-  .sync-crosshair-line {
-    position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(15, 23, 42, 0.45);
-    pointer-events: none; display: none; z-index: 20;
-  }
-  .sync-price-line {
-    position: absolute; left: 0; right: 0; height: 1px; background: rgba(15, 23, 42, 0.35);
-    pointer-events: none; display: none; z-index: 20;
-  }
-  .touch-plot-box .infolayer, .touch-plot-box .annotation-text-g, .touch-plot-box g.annotation { pointer-events: none !important; }
-  .tl-toolbar { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; vertical-align: middle; }
-  .tl-btn {
-    font-size: 11.5px; padding: 1px 7px; border-radius: 4px; border: 1px solid #94a3b8;
-    background: #fff; color: #1e293b; cursor: pointer; font-weight: 600; line-height: 1.35;
-  }
-  .tl-btn.active { background: #0f172a; color: #fff; border-color: #0f172a; }
-  .tl-hint { font-size: 11px; color: #0f172a; font-weight: bold; }
-  .tl-sync-badge { font-size: 10.5px; color: #2563eb; font-weight: 600; }
-  .tl-modal-mask {
-    position: absolute; inset: 0; background: rgba(15, 23, 42, 0.35);
-    display: none; align-items: center; justify-content: center; z-index: 2000;
-  }
-  .tl-modal-box {
-    background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px 16px;
-    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22); max-width: 290px; width: 86%; text-align: center;
-  }
-  .tl-modal-title { font-size: 13.5px; font-weight: bold; color: #0f172a; margin-bottom: 6px; }
-  .tl-modal-desc { font-size: 12px; color: #475569; margin-bottom: 12px; line-height: 1.45; }
-  .tl-modal-btns { display: flex; justify-content: center; gap: 10px; }
-  .tl-btn-del {
-    background: #dc2626; color: #fff; border: none; border-radius: 5px;
-    padding: 5px 14px; font-size: 12.5px; font-weight: bold; cursor: pointer;
-  }
-  .tl-btn-cancel {
-    background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; border-radius: 5px;
-    padding: 5px 14px; font-size: 12.5px; font-weight: 600; cursor: pointer;
-  }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
+}
+.frame-root { width: 100%; box-sizing: border-box; }
+.pane-info-bar {
+  font-size: 12px;
+  color: #1e293b;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 5px;
+  padding: 4px 8px;
+  line-height: 1.45;
+  white-space: normal;
+  word-break: break-word;
+}
+.tag-lbl { color: #334155; margin-right: 3px; }
+.val-up { color: #dc2626; font-weight: 700; }
+.val-dn { color: #16a34a; font-weight: 700; }
+.touch-plot-box {
+  position: relative;
+  width: 100%;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.sync-crosshair-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(15, 23, 42, 0.45);
+  pointer-events: none;
+  display: none;
+  z-index: 20;
+}
+.sync-price-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: rgba(15, 23, 42, 0.35);
+  pointer-events: none;
+  display: none;
+  z-index: 20;
+}
+.touch-plot-box .infolayer,
+.touch-plot-box .annotation-text-g,
+.touch-plot-box g.annotation { pointer-events: none !important; }
+.tl-toolbar-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 3px 6px;
+  margin-bottom: 2px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 5px;
+}
+.tl-btn {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid #94a3b8;
+  background: #fff;
+  color: #1e293b;
+  cursor: pointer;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.tl-btn.active { background: #0f172a; color: #fff; border-color: #0f172a; }
+.tl-btn-sr { border-color: #2563eb; color: #1d4ed8; }
+.tl-btn-sr.active { background: #2563eb; color: #fff; border-color: #1d4ed8; }
+.tl-hint { font-size: 11px; color: #0f172a; font-weight: bold; }
+.tl-sync-badge { font-size: 10.5px; color: #2563eb; font-weight: 600; }
+.tl-modal-mask {
+  position: absolute;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.35);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 2000;
+}
+.tl-modal-box {
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 12px 16px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
+  max-width: 290px;
+  width: 86%;
+  text-align: center;
+}
+.tl-modal-title { font-size: 13.5px; font-weight: bold; color: #0f172a; margin-bottom: 6px; }
+.tl-modal-desc { font-size: 12px; color: #475569; margin-bottom: 12px; line-height: 1.45; }
+.tl-modal-btns { display: flex; justify-content: center; gap: 10px; }
+.tl-btn-del {
+  background: #dc2626;
+  color: #fff;
+  border: none;
+  border-radius: 5px;
+  padding: 5px 14px;
+  font-size: 12.5px;
+  font-weight: bold;
+  cursor: pointer;
+}
+.tl-btn-cancel {
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  padding: 5px 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
 </style>
 <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
 </head>
 <body>
 <div class="frame-root" id="mc_root">
   <div id="mc_info1" class="pane-info-bar" style="margin-bottom:2px;">正在載入...</div>
+  <div id="mc_tl_bar" class="tl-toolbar-row"></div>
   <div id="mc_top" class="touch-plot-box" style="height:296px;">
     <div id="mc_line_x" class="sync-crosshair-line"></div>
     <div id="mc_line_y" class="sync-price-line"></div>
     <div id="mc_tl_modal" class="tl-modal-mask">
       <div class="tl-modal-box">
-        <div class="tl-modal-title">刪除趨勢線確認</div>
-        <div id="mc_tl_modal_desc" class="tl-modal-desc">確定要刪除此條趨勢線嗎？</div>
+        <div class="tl-modal-title" id="mc_tl_modal_title">刪除線段確認</div>
+        <div id="mc_tl_modal_desc" class="tl-modal-desc">確定要刪除此條線段嗎？</div>
         <div class="tl-modal-btns">
           <button type="button" id="mc_tl_confirm_del" class="tl-btn-del">確定刪除</button>
           <button type="button" id="mc_tl_cancel_del" class="tl-btn-cancel">取消</button>
@@ -118,6 +192,7 @@
       }
     } catch (e) {}
   }
+
   function scheduleBlurParentInputs() {
     blurParentInputs();
     setTimeout(blurParentInputs, 20);
@@ -127,9 +202,11 @@
   var rootEl = document.getElementById("mc_root");
   var elTop = document.getElementById("mc_top");
   var info1 = document.getElementById("mc_info1");
+  var tlBarEl = document.getElementById("mc_tl_bar");
   var lineX = document.getElementById("mc_line_x");
   var lineY = document.getElementById("mc_line_y");
   var modalEl = document.getElementById("mc_tl_modal");
+  var modalTitleEl = document.getElementById("mc_tl_modal_title");
   var modalDescEl = document.getElementById("mc_tl_modal_desc");
   var btnConfirmDel = document.getElementById("mc_tl_confirm_del");
   var btnCancelDel = document.getElementById("mc_tl_cancel_del");
@@ -157,7 +234,7 @@
     }, "*");
   }
 
-  // 全域狀態（隨 streamlit:render 更新）
+  // 全域狀態（隨 streamlit:render 更新；drawMode: "" | "trend" | "sr"）
   var state = {
     renderKey: "",
     pureTicker: "",
@@ -180,7 +257,7 @@
     currentR1: 20,
     isUpdating: false,
     trendLines: [],
-    drawMode: false,
+    drawMode: "",
     pendingPt: null,
     selectedLineId: null,
     lastFocusIdx: 0,
@@ -230,10 +307,10 @@
       ts: nowTs
     });
     state.syncStatusTxt = "☁️ 已同步雲端";
-    renderInfo(state.lastFocusIdx);
+    renderToolbar();
     setTimeout(function() {
       state.syncStatusTxt = "";
-      renderInfo(state.lastFocusIdx);
+      renderToolbar();
     }, 2600);
   }
 
@@ -243,8 +320,10 @@
     var r = (it.rain_icon !== undefined && it.rain_icon !== null) ? String(it.rain_icon) : "";
     if (!t && !r && it.icon) {
       var raw = String(it.icon);
-      if (raw.indexOf("❄️") >= 0) t = "❄️"; else if (raw.indexOf("☀️") >= 0) t = "☀️";
-      if (raw.indexOf("🌧️") >= 0 || raw.indexOf("🌧") >= 0) r = "🌧️"; else if (raw.indexOf("🌤️") >= 0 || raw.indexOf("🌤") >= 0) r = "🌤️";
+      if (raw.indexOf("❄️") >= 0) t = "❄️";
+      else if (raw.indexOf("☀️") >= 0) t = "☀️";
+      if (raw.indexOf("🌧️") >= 0 || raw.indexOf("🌧") >= 0) r = "🌧️";
+      else if (raw.indexOf("🌤️") >= 0 || raw.indexOf("🌤") >= 0) r = "🌤️";
     }
     return { t: t, r: r };
   }
@@ -253,9 +332,17 @@
     var anns = state.baseAnns.slice();
     if (state.weatherEnabled) {
       anns.push({
-        x: 0.0, y: -0.278, xref: "paper", yref: "paper", xanchor: "left", yanchor: "middle",
+        x: 0.0,
+        y: -0.278,
+        xref: "paper",
+        yref: "paper",
+        xanchor: "left",
+        yanchor: "middle",
         text: "<b>台北氣候變化（上列：❄️變冷/☀️回暖 ｜ 下列：🌧️下雨/🌤️雨停）</b>",
-        font: { size: 10.5, color: "#0f172a" }, bgcolor: "rgba(255,255,255,0.92)", borderpad: 1, showarrow: false
+        font: { size: 10.5, color: "#0f172a" },
+        bgcolor: "rgba(255,255,255,0.92)",
+        borderpad: 1,
+        showarrow: false
       });
       if (state.weatherItems.length > 0) {
         var s = Math.max(0, Math.ceil(r0)), e = Math.min(state.totalPoints - 1, Math.floor(r1));
@@ -266,14 +353,28 @@
           var pair = resolveWeatherRowIcons(it);
           if (pair.t) {
             anns.push({
-              x: state.dates[i], y: -0.128, xref: "x", yref: "paper", xanchor: "center", yanchor: "middle",
-              text: pair.t, font: { size: 12, color: "#0f172a" }, showarrow: false
+              x: state.dates[i],
+              y: -0.128,
+              xref: "x",
+              yref: "paper",
+              xanchor: "center",
+              yanchor: "middle",
+              text: pair.t,
+              font: { size: 12, color: "#0f172a" },
+              showarrow: false
             });
           }
           if (pair.r) {
             anns.push({
-              x: state.dates[i], y: -0.195, xref: "x", yref: "paper", xanchor: "center", yanchor: "middle",
-              text: pair.r, font: { size: 12, color: "#0f172a" }, showarrow: false
+              x: state.dates[i],
+              y: -0.195,
+              xref: "x",
+              yref: "paper",
+              xanchor: "center",
+              yanchor: "middle",
+              text: pair.r,
+              font: { size: 12, color: "#0f172a" },
+              showarrow: false
             });
           }
         }
@@ -304,8 +405,22 @@
   }
 
   function computeClippedLineSegment(tl, r0, r1, yMin, yMax) {
-    var x1 = Number(tl.idx1), y1 = Number(tl.y1), x2 = Number(tl.idx2), y2 = Number(tl.y2);
-    if (isNaN(x1) || isNaN(x2) || x1 === x2) return null;
+    var x1 = Number(tl.idx1), y1 = Number(tl.y1);
+    var x2 = (tl.lineType === "sr" && state.totalPoints > 0) ? (state.totalPoints - 1) : Number(tl.idx2);
+    var y2 = (tl.lineType === "sr") ? y1 : Number(tl.y2);
+    if (isNaN(x1) || isNaN(x2)) return null;
+    if (tl.lineType === "sr") {
+      if (y1 < yMin - 1e-9 || y1 > yMax + 1e-9) return null;
+      var sx0 = Math.max(r0, Math.min(x1, x2));
+      var sx1 = Math.min(r1, Math.max(x1, x2));
+      if (sx1 < sx0 - 1e-9) return null;
+      if (Math.abs(sx1 - sx0) < 1e-6) {
+        sx0 = Math.max(r0, x1 - 0.35);
+        sx1 = Math.min(r1, x1 + 0.35);
+      }
+      return { pA: { x: sx0, y: y1 }, pB: { x: sx1, y: y1 } };
+    }
+    if (x1 === x2) return null;
     var m = (y2 - y1) / (x2 - x1);
     var pts = [];
     function addUnique(px, py) {
@@ -334,22 +449,38 @@
     var yMin = Number(pRange[0]), yMax = Number(pRange[1]);
     for (var i = 0; i < state.trendLines.length; i++) {
       var tl = state.trendLines[i];
+      var isSr = (tl.lineType === "sr");
       var seg = computeClippedLineSegment(tl, r0, r1, yMin, yMax);
       if (!seg) continue;
       var isSel = (state.selectedLineId && tl.id === state.selectedLineId);
-      var lineCol = isSel ? "#f59e0b" : "#0f172a";
+      var baseCol = isSr ? "#2563eb" : "#0f172a";
+      var lineCol = isSel ? "#f59e0b" : baseCol;
+      var lineW = isSr ? (isSel ? 4.2 : 3.2) : (isSel ? 3.2 : 2.0);
       shapes.push({
-        type: "line", xref: "x", yref: "y", x0: seg.pA.x, y0: seg.pA.y, x1: seg.pB.x, y1: seg.pB.y,
-        line: { color: lineCol, width: isSel ? 3.2 : 2.0, dash: "solid" }
+        type: "line",
+        xref: "x",
+        yref: "y",
+        x0: seg.pA.x,
+        y0: seg.pA.y,
+        x1: seg.pB.x,
+        y1: seg.pB.y,
+        line: { color: lineCol, width: lineW, dash: "solid" }
       });
       var spanX = Math.max(0.18, (r1 - r0) * 0.008);
       var spanY = Math.max(0.05, (yMax - yMin) * 0.015);
-      [{ ix: tl.idx1, iy: tl.y1 }, { ix: tl.idx2, iy: tl.y2 }].forEach(function(pt) {
+      var anchorPts = isSr ? [{ ix: tl.idx1, iy: tl.y1 }] : [{ ix: tl.idx1, iy: tl.y1 }, { ix: tl.idx2, iy: tl.y2 }];
+      anchorPts.forEach(function(pt) {
         if (pt.ix >= r0 && pt.ix <= r1) {
           shapes.push({
-            type: "circle", xref: "x", yref: "y",
-            x0: pt.ix - spanX, x1: pt.ix + spanX, y0: pt.iy - spanY, y1: pt.iy + spanY,
-            fillcolor: lineCol, line: { color: "#ffffff", width: 1 }
+            type: "circle",
+            xref: "x",
+            yref: "y",
+            x0: pt.ix - spanX,
+            x1: pt.ix + spanX,
+            y0: pt.iy - spanY,
+            y1: pt.iy + spanY,
+            fillcolor: lineCol,
+            line: { color: "#ffffff", width: 1 }
           });
         }
       });
@@ -358,10 +489,15 @@
       var spanX2 = Math.max(0.22, (r1 - r0) * 0.01);
       var spanY2 = Math.max(0.06, (yMax - yMin) * 0.018);
       shapes.push({
-        type: "circle", xref: "x", yref: "y",
-        x0: state.pendingPt.idx - spanX2, x1: state.pendingPt.idx + spanX2,
-        y0: state.pendingPt.y - spanY2, y1: state.pendingPt.y + spanY2,
-        fillcolor: "#0f172a", line: { color: "#f59e0b", width: 1.8 }
+        type: "circle",
+        xref: "x",
+        yref: "y",
+        x0: state.pendingPt.idx - spanX2,
+        x1: state.pendingPt.idx + spanX2,
+        y0: state.pendingPt.y - spanY2,
+        y1: state.pendingPt.y + spanY2,
+        fillcolor: "#0f172a",
+        line: { color: "#f59e0b", width: 1.8 }
       });
     }
     return shapes;
@@ -405,9 +541,18 @@
     if (!tl || !modalEl) return;
     state.selectedLineId = tl.id;
     refreshTopShapes();
-    var kindTxt = (tl.kind === "high") ? "最高點" : "最低點";
+    var isSr = (tl.lineType === "sr");
+    if (modalTitleEl) {
+      modalTitleEl.textContent = isSr ? "刪除支撐壓力線確認" : "刪除趨勢線確認";
+    }
     if (modalDescEl) {
-      modalDescEl.innerHTML = "確定要刪除「<b>" + tl.d1 + "</b> (" + fmtNum(tl.y1) + ") 至 <b>" + tl.d2 + "</b> (" + fmtNum(tl.y2) + ")」之" + kindTxt + "趨勢線嗎？";
+      if (isSr) {
+        var srLabel = (tl.kind === "high") ? "水平壓力線（最高價）" : "水平支撐線（最低價）";
+        modalDescEl.innerHTML = "確定要刪除自「<b>" + tl.d1 + "</b> (" + fmtNum(tl.y1) + ")」起算至最近交易日之" + srLabel + "嗎？";
+      } else {
+        var kindTxt = (tl.kind === "high") ? "最高點" : "最低點";
+        modalDescEl.innerHTML = "確定要刪除「<b>" + tl.d1 + "</b> (" + fmtNum(tl.y1) + ") 至 <b>" + tl.d2 + "</b> (" + fmtNum(tl.y2) + ")」之" + kindTxt + "趨勢線嗎？";
+      }
     }
     modalEl.style.display = "flex";
   }
@@ -450,7 +595,37 @@
     var pT = ya._offset ?? 28, pH = ya._length ?? (rect.height - pT - 28);
     if (relX < pL || relX > pL + pLen || relY < pT || relY > pT + pH) return;
 
-    if (state.drawMode) {
+    if (state.drawMode === "sr") {
+      var idxSr = Math.round(xa.p2c(relX - pL));
+      if (idxSr < 0 || idxSr >= state.totalPoints) return;
+      var clickPriceSr = ya.p2c(relY - pT);
+      var hiSr = Number(state.highs[idxSr]), loSr = Number(state.lows[idxSr]);
+      if (isNaN(hiSr) || isNaN(loSr)) return;
+      var midSr = (hiSr + loSr) / 2.0;
+      var isAbove = (clickPriceSr >= midSr);
+      var srY = isAbove ? hiSr : loSr;
+      var srKind = isAbove ? "high" : "low";
+      var lastIdx = Math.max(idxSr, state.totalPoints - 1);
+      var newSrLine = {
+        id: "sr_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
+        lineType: "sr",
+        idx1: idxSr,
+        y1: srY,
+        d1: state.dates[idxSr],
+        idx2: lastIdx,
+        y2: srY,
+        d2: state.dates[lastIdx] || state.dates[idxSr],
+        kind: srKind
+      };
+      state.trendLines.push(newSrLine);
+      state.pendingPt = null;
+      state.drawMode = "";
+      refreshTopShapes();
+      saveAndSyncTrendLines();
+      return;
+    }
+
+    if (state.drawMode === "trend") {
       var idx = Math.round(xa.p2c(relX - pL));
       if (idx < 0 || idx >= state.totalPoints) return;
       var clickPrice = ya.p2c(relY - pT);
@@ -462,18 +637,23 @@
       if (!state.pendingPt || state.pendingPt.idx === idx) {
         state.pendingPt = { idx: idx, y: snapY, kind: snapKind, date: state.dates[idx] };
         refreshTopShapes();
-        renderInfo(state.lastFocusIdx);
+        renderToolbar();
         return;
       }
       var newLine = {
         id: "tl_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
-        idx1: state.pendingPt.idx, y1: state.pendingPt.y, d1: state.pendingPt.date,
-        idx2: idx, y2: snapY, d2: state.dates[idx],
+        lineType: "trend",
+        idx1: state.pendingPt.idx,
+        y1: state.pendingPt.y,
+        d1: state.pendingPt.date,
+        idx2: idx,
+        y2: snapY,
+        d2: state.dates[idx],
         kind: snapKind
       };
       state.trendLines.push(newLine);
       state.pendingPt = null;
-      state.drawMode = false;
+      state.drawMode = "";
       refreshTopShapes();
       saveAndSyncTrendLines();
       return;
@@ -481,6 +661,54 @@
 
     var hitLine = findHitTrendLine(relX, relY);
     if (hitLine) openDeleteModal(hitLine);
+  }
+
+  function renderToolbar() {
+    if (!tlBarEl) return;
+    var isTrendActive = (state.drawMode === "trend");
+    var isSrActive = (state.drawMode === "sr");
+    var hintTxt = "";
+    if (isTrendActive) {
+      hintTxt = state.pendingPt
+        ? ('<span class="tl-hint">已選第1點(' + state.pendingPt.date + " " + (state.pendingPt.kind === "high" ? "高" : "低") + fmtNum(state.pendingPt.y) + ")，請左右鍵點第2日高/低點</span>")
+        : '<span class="tl-hint">請左右鍵點選第1日高/低點</span>';
+    } else if (isSrActive) {
+      hintTxt = '<span class="tl-hint" style="color:#1d4ed8;">請點選交易日上方(畫最高價壓力線)或下方(畫最低價支撐線)</span>';
+    } else if (state.syncStatusTxt) {
+      hintTxt = '<span class="tl-sync-badge">' + state.syncStatusTxt + "</span>";
+    }
+    tlBarEl.innerHTML =
+      '<button type="button" id="mc_btn_tl" class="tl-btn' + (isTrendActive ? " active" : "") + '">' +
+        (isTrendActive ? "✖ 取消趨勢線" : "📐 畫趨勢線") +
+      "</button>" +
+      '<button type="button" id="mc_btn_sr" class="tl-btn tl-btn-sr' + (isSrActive ? " active" : "") + '">' +
+        (isSrActive ? "✖ 取消支撐壓力" : "📏 畫支撐壓力線") +
+      "</button>" +
+      hintTxt;
+
+    var btnTl = document.getElementById("mc_btn_tl");
+    if (btnTl) {
+      btnTl.onclick = function(ev) {
+        ev.stopPropagation();
+        state.drawMode = isTrendActive ? "" : "trend";
+        state.pendingPt = null;
+        refreshTopShapes();
+        renderToolbar();
+        sendSetFrameHeight();
+      };
+    }
+    var btnSr = document.getElementById("mc_btn_sr");
+    if (btnSr) {
+      btnSr.onclick = function(ev) {
+        ev.stopPropagation();
+        state.drawMode = isSrActive ? "" : "sr";
+        state.pendingPt = null;
+        refreshTopShapes();
+        renderToolbar();
+        sendSetFrameHeight();
+      };
+    }
+    sendSetFrameHeight();
   }
 
   function renderInfo(idx) {
@@ -501,27 +729,8 @@
       }
     }
     var maHtml = '<span style="color:#2563eb;font-weight:bold;">MA5:' + fmtNum(state.ma5s[idx]) + '</span> <span style="color:#ca8a04;font-weight:bold;">MA20:' + fmtNum(state.ma20s[idx]) + '</span> <span style="color:#9b59b6;font-weight:bold;">MA60:' + fmtNum(state.ma60s[idx]) + "</span>";
-    var hintTxt = "";
-    if (state.drawMode) {
-      hintTxt = state.pendingPt
-        ? (' <span class="tl-hint">已選第1點(' + state.pendingPt.date + " " + (state.pendingPt.kind === "high" ? "高" : "低") + fmtNum(state.pendingPt.y) + ")，請左右鍵點第2日高/低點</span>")
-        : ' <span class="tl-hint">請左右鍵點選第1日高/低點</span>';
-    } else if (state.syncStatusTxt) {
-      hintTxt = ' <span class="tl-sync-badge">' + state.syncStatusTxt + "</span>";
-    }
-    var toolHtml = '<span class="tl-toolbar"><button type="button" id="mc_btn_tl" class="tl-btn' + (state.drawMode ? " active" : "") + '">' + (state.drawMode ? "✖ 取消畫線" : "📐 畫趨勢線") + "</button>" + hintTxt + "</span>";
-    info1.innerHTML = '<span class="tag-lbl"><b>' + d + '</b></span>開:<span class="' + (o > prev ? "val-up" : (o < prev ? "val-dn" : "")) + '">' + fmtNum(o) + '</span> 高:<span class="' + (h > prev ? "val-up" : (h < prev ? "val-dn" : "")) + '">' + fmtNum(h) + '</span> 低:<span class="' + (l > prev ? "val-up" : (l < prev ? "val-dn" : "")) + '">' + fmtNum(l) + '</span> 收:<span class="' + cls + '">' + fmtNum(c) + " (" + (diff > 0 ? "+" : "") + fmtNum(diff) + ", " + (pct > 0 ? "+" : "") + fmtNum(pct) + "%)</span> 量:" + fmtNum(state.vols[idx], 0) + '張 <span class="tag-lbl"><b>換手:' + fmtNum(state.turnovers[idx]) + "%</b></span> " + maHtml + wHtml + toolHtml;
-    var btnTl = document.getElementById("mc_btn_tl");
-    if (btnTl) {
-      btnTl.onclick = function(ev) {
-        ev.stopPropagation();
-        state.drawMode = !state.drawMode;
-        state.pendingPt = null;
-        refreshTopShapes();
-        renderInfo(state.lastFocusIdx);
-      };
-    }
-    sendSetFrameHeight();
+    info1.innerHTML = '<span class="tag-lbl"><b>' + d + '</b></span>開:<span class="' + (o > prev ? "val-up" : (o < prev ? "val-dn" : "")) + '">' + fmtNum(o) + '</span> 高:<span class="' + (h > prev ? "val-up" : (h < prev ? "val-dn" : "")) + '">' + fmtNum(h) + '</span> 低:<span class="' + (l > prev ? "val-up" : (l < prev ? "val-dn" : "")) + '">' + fmtNum(l) + '</span> 收:<span class="' + cls + '">' + fmtNum(c) + " (" + (diff > 0 ? "+" : "") + fmtNum(diff) + ", " + (pct > 0 ? "+" : "") + fmtNum(pct) + "%)</span> 量:" + fmtNum(state.vols[idx], 0) + '張 <span class="tag-lbl"><b>換手:' + fmtNum(state.turnovers[idx]) + "%</b></span> " + maHtml + wHtml;
+    renderToolbar();
   }
 
   function bindChartInteractionEventsOnce() {
@@ -536,7 +745,8 @@
       state.isUpdating = true;
       var span = r1 - r0, maxB = (state.totalPoints - 1) + 0.5;
       if (r1 > maxB) { r1 = maxB; r0 = r1 - span; }
-      state.currentR0 = r0; state.currentR1 = r1;
+      state.currentR0 = r0;
+      state.currentR1 = r1;
       var vb = calcBounds(r0, r1);
       broadcastToSiblings({ type: "MCHART_SYNC_XRANGE", r0: r0, r1: r1 });
       var relUpd = { "xaxis.range": [r0, r1], "xaxis2.range": [r0, r1], "yaxis.range": vb.p, "yaxis2.range": vb.v, "shapes": buildAllShapes(r0, r1, vb.p) };
@@ -548,7 +758,8 @@
       var msg = ev.data || {};
       if (msg.type === "MCHART_SYNC_XRANGE" && !state.isUpdating) {
         state.isUpdating = true;
-        state.currentR0 = msg.r0; state.currentR1 = msg.r1;
+        state.currentR0 = msg.r0;
+        state.currentR1 = msg.r1;
         var vb = calcBounds(state.currentR0, state.currentR1);
         var relUpd = { "xaxis.range": [state.currentR0, state.currentR1], "xaxis2.range": [state.currentR0, state.currentR1], "yaxis.range": vb.p, "yaxis2.range": vb.v, "shapes": buildAllShapes(state.currentR0, state.currentR1, vb.p) };
         if (state.weatherEnabled) relUpd["annotations"] = buildTopAnnotations(state.currentR0, state.currentR1);
@@ -583,6 +794,7 @@
         broadcastToSiblings({ type: "MCHART_SYNC_FOCUS", idx: idx, showLine: true });
       }
     }
+
     function onMouseDown(e) { downClientX = e.clientX; downClientY = e.clientY; }
     function onContextMenu(e) {
       if (modalEl && modalEl.style.display === "flex") return;
@@ -655,8 +867,15 @@
     state.baseShapes = Array.isArray(pTop.layout.shapes) ? pTop.layout.shapes.slice() : [];
     if (state.weatherEnabled) {
       state.baseShapes.push({
-        type: "rect", xref: "paper", x0: 0, x1: 1, yref: "paper", y0: -0.235, y1: -0.088,
-        fillcolor: "rgba(226,232,240,0.92)", line: { color: "rgba(148,163,184,0.95)", width: 1 }
+        type: "rect",
+        xref: "paper",
+        x0: 0,
+        x1: 1,
+        yref: "paper",
+        y0: -0.235,
+        y1: -0.088,
+        fillcolor: "rgba(226,232,240,0.92)",
+        line: { color: "rgba(148,163,184,0.95)", width: 1 }
       });
     }
     state.totalPoints = state.dates.length;
@@ -694,7 +913,7 @@
     }
 
     state.renderKey = renderKey;
-    state.drawMode = false;
+    state.drawMode = "";
     state.pendingPt = null;
     state.selectedLineId = null;
 
