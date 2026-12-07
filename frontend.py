@@ -1,7 +1,7 @@
 """
 frontend.py - 前端 HTML/CSS 渲染模組（主圖、指標、環境指標、籌碼與分點總入口）
-(依邏輯職責拆分為 frnt_broker.py、frnt_env_chip.py 與本主圖/指標渲染總入口，維持 100% 向後相容匯出，並新增官方標準雙向元件 render_top_chart_component 實現全平台無跨域阻擋趨勢線同步，且將畫趨勢線挪至次行日期之下並新增粗藍色水平支撐壓力線功能)
-版本: 202612072156
+(依邏輯職責拆分為 frnt_broker.py、frnt_env_chip.py 與本主圖/指標渲染總入口，維持 100% 向後相容匯出，並新增官方標準雙向元件 render_top_chart_component 實現全平台無跨域阻擋趨勢線同步，且將畫趨勢線挪至次行日期之下並新增藍色粗1號水平支撐壓力線功能、嚴格禁止向左延伸)
+版本: 202612072207
 """
 
 import os
@@ -10,7 +10,7 @@ import pandas as pd
 import streamlit.components.v1 as components
 
 MODULE_NAME = "frontend"
-MODULE_VERSION = "202612072156"
+MODULE_VERSION = "202612072207"
 
 from frnt_broker import (
     COMMON_CSS,
@@ -47,7 +47,7 @@ function scheduleBlurParentInputs(){blurParentInputs();setTimeout(blurParentInpu
 """
 
 
-def get_legend_html(version_tag: str = "202612072156") -> str:
+def get_legend_html(version_tag: str = "202612072207") -> str:
     """
     【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
     1. 修改目的：依需求縮減頂部圖例區塊，僅保留 `📌 圖例說明： ▲ 周轉≥10% ｜ ▼ 周轉≥20%` 單行顯示，
@@ -130,7 +130,7 @@ def get_top_chart_html(
 ) -> str:
     """
     【修訂說明 2026-12-07】【修改目的與防呆防錯原因】：
-    保留向後相容 HTML 字串輸出接口，同步將「畫趨勢線」挪至次行日期之下並新增粗藍色水平「畫支撐壓力線」功能。
+    保留向後相容 HTML 字串輸出接口，同步將「畫趨勢線」挪至次行日期之下並新增藍色粗1號水平「畫支撐壓力線」功能（嚴格禁止向左延伸）。
     """
     n_pts = len(df)
     end_idx = n_pts - 1 if initial_end_idx is None else initial_end_idx
@@ -275,9 +275,8 @@ def get_top_chart_html(
         var y2=(tl.lineType==='sr')?y1:Number(tl.y2);
         if(isNaN(x1)||isNaN(x2))return null;
         if(tl.lineType==='sr'){if(y1<yMin-1e-9||y1>yMax+1e-9)return null;
-            var sx0=Math.max(r0,Math.min(x1,x2)),sx1=Math.min(r1,Math.max(x1,x2));
+            var sx0=Math.max(r0,x1),sx1=Math.min(r1,Math.max(x1,x2));
             if(sx1<sx0-1e-9)return null;
-            if(Math.abs(sx1-sx0)<1e-6){sx0=Math.max(r0,x1-0.35);sx1=Math.min(r1,x1+0.35);}
             return{pA:{x:sx0,y:y1},pB:{x:sx1,y:y1}};
         }
         if(x1===x2)return null;
@@ -308,7 +307,7 @@ def get_top_chart_html(
             var isSel=(selectedLineId&&tl.id===selectedLineId);
             var baseCol=isSr?'#2563eb':'#0f172a';
             var lineCol=isSel?'#f59e0b':baseCol;
-            var lineW=isSr?(isSel?4.2:3.2):(isSel?3.2:2.0);
+            var lineW=isSr?(isSel?4.0:3.0):(isSel?3.0:2.0);
             shapes.push({type:'line',xref:'x',yref:'y',x0:seg.pA.x,y0:seg.pA.y,x1:seg.pB.x,y1:seg.pB.y,
                 line:{color:lineCol,width:lineW,dash:'solid'}
             });
