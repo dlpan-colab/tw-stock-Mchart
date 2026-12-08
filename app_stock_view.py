@@ -1,7 +1,7 @@
 """
 app_stock_view.py - 主頁籤 2「📈 個股」介面渲染模組
-(自 app.py 依邏輯職責拆分，維持上下雙複合選單、共用主圖與五大子頁籤互動機制，並整合四鍵同列、獨立代號輸入框與官方雙向元件輕量 trend_lines.json 跨裝置雲端同步及舊資料庫自動救援對齊，修正上下雙下拉選單移除 index 與 key 並存衝突以確保點選立即切換標的並置頂，並於代號輸入框旁新增「🔍 查詢」按鈕供手機點擊立即跳轉)
-版本: 202612071059
+(自 app.py 依邏輯職責拆分，維持上下雙複合選單、共用主圖與五大子頁籤互動機制，並整合四鍵同列、獨立代號輸入框與官方雙向元件輕量 trend_lines.json 跨裝置雲端同步及舊資料庫自動救援對齊，修正上下雙下拉選單移除 index 與 key 並存衝突以確保點選立即切換標的並置頂，於代號輸入框旁新增「🔍 查詢」按鈕供手機點擊立即跳轉，並為「清除查詢個股紀錄」新增二次確認防誤觸機制)
+版本: 202612082122
 """
 
 import re
@@ -41,7 +41,7 @@ from ftch_vix import (
 )
 
 MODULE_NAME = "app_stock_view"
-MODULE_VERSION = "202612071059"
+MODULE_VERSION = "202612082122"
 
 
 def _apply_direct_code_query() -> bool:
@@ -60,6 +60,7 @@ def _apply_direct_code_query() -> bool:
         st.session_state.stock_id = new_code
         st.session_state.promote_to_top = True
         st.session_state.confirm_clear_all = False
+        st.session_state.confirm_clear_top_stock = False
         st.session_state.clear_direct_code_input = True
         return True
     return False
@@ -78,11 +79,9 @@ def render_stock_tab(
     get_figures_fn,
 ):
     """
-    【修訂說明 2026-12-07】【修改目的與防呆防錯原因】：
-    1. 修改目的：
-       - 於第 2 列「獨立代號輸入框」旁新增「🔍 查詢」按鈕（三欄並排：`[輸入代號框]` ＋ `[🔍 查詢]` ＋ `[清除查詢個股紀錄]`），解決手機瀏覽器輸入代號後虛擬鍵盤僅失焦而未觸發桌面 Enter 事件導致無法跳轉的問題。
-       - 維持上下雙下拉選單對齊 `session_state` 並移除 `index` 參數、趨勢線雲端同步與所有多空技術、籌碼、分點、環境指標功能 100% 不變。
-    2. 防呆防錯原因：確保選單預設選項永遠存在於 `options` 內，避免 Streamlit 拋出不在選項清單之例外。
+    【修訂說明 2026-12-08】【修改目的與防呆防錯原因】：
+    1. 修改目的：為「清除查詢個股紀錄」按鈕增設二次確認防誤觸機制（點擊後展開確認提示列，顯示即將刪除之個股代號與名稱，需按下「✅ 確定刪除」才執行移除，或按「✖ 取消」關閉提示）。
+    2. 防呆防錯原因：使用獨立 `st.session_state.confirm_clear_top_stock` 旗標，並於切換上下一檔或新查詢標的時自動重置，避免誤觸或跨標的殘留確認提示。
     """
     auth_st = cloud_sync.get_auth_status()
     status_icon = "🟡" if auth_st == 2 else ("🔵" if auth_st == 1 else "⚪")
@@ -134,6 +133,7 @@ def render_stock_tab(
                     st.session_state.stock_id = prev_code
                     st.session_state.promote_to_top = False
                     st.session_state.confirm_clear_all = False
+                    st.session_state.confirm_clear_top_stock = False
                     st.rerun()
         with col_idx:
             st.selectbox(
@@ -159,6 +159,7 @@ def render_stock_tab(
                     st.session_state.stock_id = next_code
                     st.session_state.promote_to_top = False
                     st.session_state.confirm_clear_all = False
+                    st.session_state.confirm_clear_top_stock = False
                     st.rerun()
 
     # 第 2 列：「獨立代號輸入框」＋「🔍 查詢按鈕（手機免按 Enter 直接跳轉）」＋「清除查詢個股紀錄」
@@ -182,21 +183,47 @@ def render_stock_tab(
         with col_clr_hist:
             if st.button("清除查詢個股紀錄", key="btn_clear_stock_history_row", use_container_width=True):
                 st.session_state.confirm_clear_all = False
-                if cur_code_upper not in history_codes and not cur_code_upper.startswith("^"):
-                    st.session_state.stock_id = history_codes[0] if history_codes else "2330"
-                    st.session_state.promote_to_top = False
+                if (cur_code_upper not in history_codes and not cur_code_upper.startswith("^")) or history_codes:
+                    st.session_state.confirm_clear_top_stock = True
                     st.rerun()
-                elif history_codes:
-                    top_code = history_codes[0]
-                    rem_hist = remove_stocks_from_history([top_code])
-                    from app_dashboard import get_cached_dashboard_rows
-                    get_cached_dashboard_rows.clear()
-                    if rem_hist:
-                        st.session_state.stock_id = str(rem_hist[0].get("code", "2330")).strip().upper()
-                    else:
-                        st.session_state.stock_id = "2330"
-                    st.session_state.promote_to_top = False
+
+    # 【修訂說明 2026-12-08】清除查詢個股紀錄二次確認提示列（防誤觸）
+    if st.session_state.get("confirm_clear_top_stock", False):
+        is_unlisted_cur = (cur_code_upper not in history_codes and not cur_code_upper.startswith("^"))
+        target_del_code = cur_code_upper if is_unlisted_cur else (history_codes[0] if history_codes else "")
+        if target_del_code:
+            target_del_name = get_stock_chinese_name(target_del_code)
+            target_del_disp = (
+                f"{target_del_code} {target_del_name}".strip()
+                if (target_del_name and target_del_name != target_del_code)
+                else target_del_code
+            )
+            st.warning(f"⚠️ 確定要清除查詢個股紀錄「**{target_del_disp}**」嗎？")
+            c_del_ok, c_del_cancel = st.columns(2)
+            with c_del_ok:
+                if st.button("✅ 確定刪除", key="btn_confirm_del_top_hist", use_container_width=True):
+                    st.session_state.confirm_clear_top_stock = False
+                    if is_unlisted_cur:
+                        st.session_state.stock_id = history_codes[0] if history_codes else "2330"
+                        st.session_state.promote_to_top = False
+                        st.rerun()
+                    elif history_codes:
+                        top_code = history_codes[0]
+                        rem_hist = remove_stocks_from_history([top_code])
+                        from app_dashboard import get_cached_dashboard_rows
+                        get_cached_dashboard_rows.clear()
+                        if rem_hist:
+                            st.session_state.stock_id = str(rem_hist[0].get("code", "2330")).strip().upper()
+                        else:
+                            st.session_state.stock_id = "2330"
+                        st.session_state.promote_to_top = False
+                        st.rerun()
+            with c_del_cancel:
+                if st.button("✖ 取消", key="btn_cancel_del_top_hist", use_container_width=True):
+                    st.session_state.confirm_clear_top_stock = False
                     st.rerun()
+        else:
+            st.session_state.confirm_clear_top_stock = False
 
     st.markdown(get_legend_html(), unsafe_allow_html=True)
 
@@ -572,6 +599,7 @@ def render_stock_tab(
                         st.session_state.stock_id = prev_code
                         st.session_state.promote_to_top = False
                         st.session_state.confirm_clear_all = False
+                        st.session_state.confirm_clear_top_stock = False
                         st.rerun()
             with btm_sel:
                 st.selectbox(
@@ -589,6 +617,7 @@ def render_stock_tab(
                         st.session_state.stock_id = next_code
                         st.session_state.promote_to_top = False
                         st.session_state.confirm_clear_all = False
+                        st.session_state.confirm_clear_top_stock = False
                         st.rerun()
 
         st.markdown("<div style='height: 54px;'></div>", unsafe_allow_html=True)
