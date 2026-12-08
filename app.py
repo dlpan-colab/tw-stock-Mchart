@@ -1,15 +1,16 @@
 """
 app.py - 主應用程式介面與生命週期控制（三主頁籤路由總入口） 
-(依邏輯職責拆分為 app_broker_cache.py、app_dashboard.py、app_settings.py、app_market_batch_maint.py、app_stock_view.py 與本主入口，維持三主頁籤架構，並將初始顯示 K 線根數預設為 40)
-版本: 202612052135
+(依邏輯職責拆分為 app_broker_cache.py、app_dashboard.py、app_settings.py、app_market_batch_maint.py、app_stock_view.py 與本主入口，維持三主頁籤架構，並將初始顯示 K 線根數預設為 40，且鎖定全站下拉選單 input 為 readonly/inputmode=none 避免手機誤觸彈出輸入鍵盤)
+版本: 202612090719
 """
 
 import os
 import re
 import streamlit as st
+import streamlit.components.v1 as components
 
 MODULE_NAME = "app"
-MODULE_VERSION = "202612052135"
+MODULE_VERSION = "202612090719"
 
 
 # 【修訂說明 2026-11-26】【修改目的與防呆防錯原因】：
@@ -380,6 +381,52 @@ st.markdown("""
     .dash-dn {color: #16a085 !important; font-weight: 900 !important; font-size: 15px !important;}
 </style>
 """, unsafe_allow_html=True)
+
+# 【修訂說明 2026-12-09】【修改目的與防呆防錯原因】：
+# 1. 修改目的：為全站 BaseWeb `st.selectbox` 內部 `<input>` 加上 `readonly` 與 `inputmode="none"`，避免手機點擊下拉式選單時彈出虛擬輸入鍵盤遮擋選單與圖表。
+# 2. 防呆防錯原因：僅作用於 `div[data-baseweb="select"] input`，不影響次行 `st.text_input`（輸入代號查詢）之正常鍵盤輸入。
+components.html(
+    """
+    <script>
+    (function() {
+      try {
+        var doc = window.parent.document;
+        if (!doc) return;
+        function lockSelectInputs() {
+          var inputs = doc.querySelectorAll('div[data-baseweb="select"] input');
+          for (var i = 0; i < inputs.length; i++) {
+            var el = inputs[i];
+            if (!el.hasAttribute('readonly')) {
+              el.setAttribute('readonly', 'readonly');
+            }
+            if (el.getAttribute('inputmode') !== 'none') {
+              el.setAttribute('inputmode', 'none');
+            }
+            el.setAttribute('autocomplete', 'off');
+            if (!el.dataset.noKbdBound) {
+              el.dataset.noKbdBound = '1';
+              el.addEventListener('focus', function() {
+                this.setAttribute('readonly', 'readonly');
+                this.setAttribute('inputmode', 'none');
+              }, true);
+            }
+          }
+        }
+        lockSelectInputs();
+        if (!window.parent.__mchartSelectObserver) {
+          var obs = new MutationObserver(function() {
+            lockSelectInputs();
+          });
+          obs.observe(doc.body, { childList: true, subtree: true });
+          window.parent.__mchartSelectObserver = obs;
+        }
+      } catch (e) {}
+    })();
+    </script>
+    """,
+    height=0,
+    width=0,
+)
 
 initial_history = load_stock_history()
 default_code = "2330"
