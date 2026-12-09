@@ -431,6 +431,9 @@ html, body {
     return { p: [pMin - pad, pMax + pad], v: [vBot, vTop] };
   }
 
+  // 【修訂說明 2026-12-09】【修改目的與防呆防錯原因】：
+  // 1. 修改目的：一般趨勢線改為射線型線段，以兩點中離最近交易日最遠（索引較小）之端點為起點，穿過另一端點向右延伸至最近交易日（totalPoints - 1）為止。
+  // 2. 防呆防錯原因：無論使用者點擊順序為「先左後右」或「先右後左」，皆統一以 Math.min(x1, x2) 為起點、Math.max(xStart, totalPoints - 1) 為終點並與可視視窗 [r0, r1] 及價位上下界 [yMin, yMax] 裁切，確保點擊刪除命中區與繪圖完全一致。
   function computeClippedLineSegment(tl, r0, r1, yMin, yMax) {
     var srFlag = isSrLine(tl);
     var x1 = Number(tl.idx1), y1 = Number(tl.y1);
@@ -447,6 +450,12 @@ html, body {
     }
     if (x1 === x2) return null;
     var m = (y2 - y1) / (x2 - x1);
+    var xStart = (x1 <= x2) ? x1 : x2;
+    var yStart = (x1 <= x2) ? y1 : y2;
+    var xEnd = (state.totalPoints > 0) ? Math.max(xStart, state.totalPoints - 1) : Math.max(x1, x2);
+    var visX0 = Math.max(r0, xStart);
+    var visX1 = Math.min(r1, xEnd);
+    if (visX1 < visX0 - 1e-9) return null;
     var pts = [];
     function addUnique(px, py) {
       for (var k = 0; k < pts.length; k++) {
@@ -454,15 +463,15 @@ html, body {
       }
       pts.push({ x: px, y: py });
     }
-    var yr0 = y1 + m * (r0 - x1);
-    if (yr0 >= yMin - 1e-9 && yr0 <= yMax + 1e-9) addUnique(r0, Math.max(yMin, Math.min(yMax, yr0)));
-    var yr1 = y1 + m * (r1 - x1);
-    if (yr1 >= yMin - 1e-9 && yr1 <= yMax + 1e-9) addUnique(r1, Math.max(yMin, Math.min(yMax, yr1)));
+    var yAtVis0 = yStart + m * (visX0 - xStart);
+    if (yAtVis0 >= yMin - 1e-9 && yAtVis0 <= yMax + 1e-9) addUnique(visX0, Math.max(yMin, Math.min(yMax, yAtVis0)));
+    var yAtVis1 = yStart + m * (visX1 - xStart);
+    if (yAtVis1 >= yMin - 1e-9 && yAtVis1 <= yMax + 1e-9) addUnique(visX1, Math.max(yMin, Math.min(yMax, yAtVis1)));
     if (Math.abs(m) > 1e-12) {
-      var xAtYMin = x1 + (yMin - y1) / m;
-      if (xAtYMin >= r0 - 1e-9 && xAtYMin <= r1 + 1e-9) addUnique(Math.max(r0, Math.min(r1, xAtYMin)), yMin);
-      var xAtYMax = x1 + (yMax - y1) / m;
-      if (xAtYMax >= r0 - 1e-9 && xAtYMax <= r1 + 1e-9) addUnique(Math.max(r0, Math.min(r1, xAtYMax)), yMax);
+      var xAtYMin = xStart + (yMin - yStart) / m;
+      if (xAtYMin >= visX0 - 1e-9 && xAtYMin <= visX1 + 1e-9) addUnique(Math.max(visX0, Math.min(visX1, xAtYMin)), yMin);
+      var xAtYMax = xStart + (yMax - yStart) / m;
+      if (xAtYMax >= visX0 - 1e-9 && xAtYMax <= visX1 + 1e-9) addUnique(Math.max(visX0, Math.min(visX1, xAtYMax)), yMax);
     }
     if (pts.length < 2) return null;
     pts.sort(function(a, b) { return a.x - b.x; });
