@@ -1,13 +1,13 @@
 """
 app_broker_cache.py - 個股分點與大盤八大官股快取組裝模組
-(自 app.py 依邏輯職責拆分，開放歷史關注交易日補抓與顯示近 10/20/60/120/180/240 日個股分點逐日明細，並支援依指定基準日與交易日數逐日增補分點統計與分點日況，以及計算自資料庫首筆起算之固定基準日長期累積買賣超序列、固定鎖定最後交易日之指定分點近240日序列，並將分點逐日明細抓取與呈現範圍放寬至買超前10名／賣超前10名)
-版本: 202612052335
+(自 app.py 依邏輯職責拆分，開放歷史關注交易日補抓與顯示近 10/20/60/120/180/240 日個股分點逐日明細，
+並支援依指定基準日與交易日數逐日增補分點統計與分點日況，以及計算自資料庫首筆起算之固定基準日長期累積買賣超序列、
+固定鎖定最後交易日之指定分點近240日序列，並將分點逐日明細抓取與呈現範圍放寬至買超前10名／賣超前10名)
+版本: 202612102352
 """
-
 import sqlite3
 import time
 import streamlit as st
-
 from storage import (
     StockChipStorage,
     is_tw_stock_or_etf,
@@ -21,7 +21,7 @@ from data_fetcher import (
 )
 
 MODULE_NAME = "app_broker_cache"
-MODULE_VERSION = "202612052335"
+MODULE_VERSION = "202612102352"
 
 BROKER_DAILY_WINDOWS = (10, 20, 60, 120, 180, 240)
 
@@ -42,7 +42,6 @@ def _load_all_broker_cum_maps(storage: StockChipStorage) -> dict:
             ''').fetchall()
     except Exception:
         return {}
-
     if not rows:
         return {}
 
@@ -76,7 +75,6 @@ def _load_all_broker_daily_maps(storage: StockChipStorage) -> tuple:
             ''').fetchall()
     except Exception:
         return {}, {}
-
     if not rows:
         return {}, {}
 
@@ -147,11 +145,9 @@ def _build_dynamic_window_top5_series(
     """
     if not win_dates or not daily_maps:
         return [], []
-
     win_set = set(win_dates)
     covered_dates = set()
     broker_totals = []
-
     for b_name, d_map in daily_maps.items():
         tot = 0
         has_any = False
@@ -202,7 +198,6 @@ def _build_custom_broker_240d_list(
     """
     if not win_dates_240 or not daily_maps:
         return []
-
     win_set = set(win_dates_240)
     ranked_brokers = []
     for b_name, d_map in daily_maps.items():
@@ -240,7 +235,6 @@ def _attach_gov_8bank_cum_series(storage: StockChipStorage, gov_bundle: dict, en
     """
     if not isinstance(gov_bundle, dict):
         return gov_bundle
-
     bank_col_map = {
         "合庫": "b_heku", "合作金庫": "b_heku",
         "土銀": "b_land", "土地銀行": "b_land",
@@ -248,10 +242,9 @@ def _attach_gov_8bank_cum_series(storage: StockChipStorage, gov_bundle: dict, en
         "台企": "b_tbb", "臺企": "b_tbb", "台灣企銀": "b_tbb", "臺灣企銀": "b_tbb",
         "彰銀": "b_ccb", "彰化銀行": "b_ccb",
         "第一金": "b_first",
-        "兆豐": "b_mega",
+        "兆豐銀": "b_mega",
         "華南永昌": "b_hncb",
     }
-
     needed_stocks = set()
     for w in BROKER_DAILY_WINDOWS:
         w_obj = gov_bundle.get(f"w{w}")
@@ -307,8 +300,31 @@ def _attach_gov_8bank_cum_series(storage: StockChipStorage, gov_bundle: dict, en
                 n_arr = item.get("nets") or []
                 d_map = col_cum.get(matched_col, {}) if matched_col else {}
                 item["cum_nets"] = _build_cum_nets_for_dates(d_arr, n_arr, d_map)
-
     return gov_bundle
+
+
+def _has_valid_gov_8bank_series(bundle_obj: dict) -> bool:
+    """
+    【修訂說明 2026-12-10 v202612102352】【修改目的與防呆防錯原因】：
+    1. 修改目的：檢核大盤／櫃買既有 `broker_range_rank` 快取包裹是否已具備完整 `w10`／`w20` 之 `stock_8bank_series`
+       （8 家官股行庫逐日序列），避免沿用批次增補前所存「僅有排名、無 8 行庫日況序列」之殘缺舊快取。
+    2. 防呆防錯原因：只要 `w10` 或 `w20` 任一視窗具備非空 `stock_8bank_series` 且至少 1 檔個股之首家行庫具備非空 `dates`，
+       即判定為完整有效快取；否則觸發由 `gov_index_stock_daily` 重建並覆寫快取。
+    """
+    if not isinstance(bundle_obj, dict) or not bundle_obj.get("w1"):
+        return False
+    for w_num in (10, 20):
+        w_obj = bundle_obj.get(f"w{w_num}")
+        if not isinstance(w_obj, dict):
+            continue
+        s_map = w_obj.get("stock_8bank_series")
+        if isinstance(s_map, dict) and len(s_map) > 0:
+            for bank_items in s_map.values():
+                if isinstance(bank_items, list) and len(bank_items) > 0:
+                    first_b = bank_items[0]
+                    if isinstance(first_b, dict) and len(first_b.get("dates") or []) > 0:
+                        return True
+    return False
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -322,12 +338,13 @@ def get_cached_broker_payload(
     broker_base_date: str = ""
 ) -> dict:
     """
-    【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
+    【修訂說明 2026-12-10 v202612102352】【修改目的與防呆防錯原因】：
     1. 修改目的：
-       - 將個股分點日況（`w10`～`w240`）的買超與賣超分點呈現數量由前 5 名放寬至前 10 名（`top_n=10`），
-         若資料庫預存的 `broker_focus_daily_series` 尚停留在舊版前 5 名且本地 SQLite `broker_daily_trades` 已存有更完整分點明細，
-         自動由本地 SQLite 即時組裝補足至買超前 10 名／賣超前 10 名（零額外網路請求）。
-    2. 防呆防錯原因：維持既有快取鍵結構與頂層 `custom_broker_240d_list` 固定清單機制。
+       - 分支 A（大盤加權 `^TWII` 與櫃買 `^TWOII`）放寬有效日期查詢視窗至 `safe_idx - 150`，並以 `_has_valid_gov_8bank_series`
+         檢核既有 `broker_range_rank` 快取；若缺少 `stock_8bank_series` 逐日明細，立即由 `gov_index_stock_daily` 重建並覆寫快取，
+         確保批次增補 140 日後切換至 `12/1` 等交易日能完整呈現 8 行庫分點日況。
+       - 維持分支 B 個股分點日況前 10 名及頂層 `custom_broker_240d_list` 固定清單機制。
+    2. 防呆防錯原因：僅查詢本地已存之 SQLite，零額外外部網站請求。
     """
     code = str(stock_id).strip().upper()
     is_gov_idx = is_tw_index_with_gov_brokers(code)
@@ -354,13 +371,12 @@ def get_cached_broker_payload(
     # 分支 A：大盤加權（^TWII）與櫃買（^TWOII）八大官股個股統計與8行庫日況
     # -----------------------------------------------------------------
     if is_gov_idx:
-        lookback_start_idx = max(0, safe_idx - 25)
+        lookback_start_idx = max(0, safe_idx - 150)
         lookback_start_str = str(trade_dates_tuple[lookback_start_idx])[:10]
         df_gov_avail = storage.load_gov_index_stock_daily_range(lookback_start_str, end_date_str)
         avail_gov_dates = set()
         if df_gov_avail is not None and not df_gov_avail.empty and "trade_date" in df_gov_avail.columns:
             avail_gov_dates = {str(d)[:10] for d in df_gov_avail["trade_date"].tolist() if d}
-
         by_date_map = {}
         all_stored_ranks = storage.load_all_broker_range_ranks()
         for hist_date_str, hist_bundle in all_stored_ranks.items():
@@ -370,7 +386,7 @@ def get_cached_broker_payload(
         date_to_idx = {str(d)[:10]: i for i, d in enumerate(trade_dates_tuple)}
         sorted_avail_dates = sorted(avail_gov_dates)
         for d_avail in sorted_avail_dates:
-            if not eff_force and d_avail in by_date_map and isinstance(by_date_map[d_avail], dict) and by_date_map[d_avail].get("w1"):
+            if not eff_force and d_avail in by_date_map and _has_valid_gov_8bank_series(by_date_map[d_avail]):
                 by_date_map[d_avail] = _attach_gov_8bank_cum_series(storage, by_date_map[d_avail], d_avail)
                 continue
             d_idx = date_to_idx.get(d_avail)
@@ -385,7 +401,6 @@ def get_cached_broker_payload(
                     hist_gov_bundle = _attach_gov_8bank_cum_series(storage, hist_gov_bundle, d_avail)
                     by_date_map[d_avail] = hist_gov_bundle
                     storage.save_broker_range_rank(d_avail, hist_gov_bundle, sync_cloud=False)
-
         return {"by_date": by_date_map, "custom_broker_240d_list": []}
 
     # -----------------------------------------------------------------
@@ -432,14 +447,12 @@ def get_cached_broker_payload(
     def attach_focus_series_to_bundle(bundle: dict, target_date_str: str) -> dict:
         focus_day_obj = all_focus_series.get(target_date_str, {})
         t_pos = date_to_idx_map.get(str(target_date_str)[:10])
-
         for w in BROKER_DAILY_WINDOWS:
             w_key = f"w{w}"
             w_obj = bundle.get(w_key)
             if not isinstance(w_obj, dict):
                 w_obj = {}
                 bundle[w_key] = w_obj
-
             w_focus = focus_day_obj.get(w_key, {})
             buy_list = [dict(x) for x in (w_focus.get("top5_buy_series") or []) if isinstance(x, dict)][:10]
             sell_list = [dict(x) for x in (w_focus.get("top5_sell_series") or []) if isinstance(x, dict)][:10]
@@ -507,8 +520,7 @@ def get_cached_broker_payload(
     by_date_map = {}
     for hist_date_str, hist_bundle in all_stored_ranks.items():
         by_date_map[hist_date_str] = attach_focus_series_to_bundle(
-            dict(hist_bundle),
-            hist_date_str
+            dict(hist_bundle), hist_date_str
         )
 
     # 若為「強制重抓模式」但使用者未勾選分點（broker_force_days <= 0），直接沿用既有分點資料
@@ -525,7 +537,6 @@ def get_cached_broker_payload(
         start_hist_idx = max(0, anchor_idx - n_force_days + 1)
         earliest_global_start = trade_dates_tuple[max(0, start_hist_idx - 120 + 1)]
         anchor_end_str = trade_dates_tuple[anchor_idx]
-
         shared_broker_df_cache = {}
         for h_idx in range(start_hist_idx, anchor_idx + 1):
             h_dt_str = trade_dates_tuple[h_idx]
@@ -578,99 +589,134 @@ def get_cached_broker_payload(
                                 )
 
             h_bundle = {}
-            h_has_any = False
             for w in (1, 10, 20):
                 s_str = h_starts[w]
                 df_b, df_s = h_rank_dfs.get(w, (None, None))
-                b_recs = df_to_rank_records(df_b)
-                s_recs = df_to_rank_records(df_s)
-                if b_recs or s_recs:
-                    h_has_any = True
-                    lbl = h_dt_str if w == 1 else f"{s_str} ~ {h_dt_str}"
-                    h_bundle[f"w{w}"] = {
-                        "range_label": lbl,
-                        "buy": b_recs,
-                        "sell": s_recs,
-                    }
-            if h_has_any:
-                storage.save_broker_range_rank(
-                    h_dt_str, h_bundle, sync_cloud=(h_dt_str == latest_trade_date_str)
-                )
-                by_date_map[h_dt_str] = h_bundle
+                rng_lbl = s_str if w == 1 else f"{s_str} ~ {h_dt_str}"
+                h_bundle[f"w{w}"] = {
+                    "buy": df_to_rank_records(df_b),
+                    "sell": df_to_rank_records(df_s),
+                    "range_label": rng_lbl,
+                }
+            if h_bundle.get("w1", {}).get("buy") or h_bundle.get("w1", {}).get("sell"):
+                storage.save_broker_range_rank(h_dt_str, h_bundle, sync_cloud=False)
 
+        storage.push_cloud_if_dirty()
         all_focus_series = storage.load_all_broker_focus_daily_series()
         all_broker_daily_maps, all_broker_cum_maps = _load_all_broker_daily_maps(storage)
-        for dt_k in list(by_date_map.keys()):
-            by_date_map[dt_k] = attach_focus_series_to_bundle(
-                dict(by_date_map[dt_k]),
-                dt_k
+        all_stored_ranks = storage.load_all_broker_range_ranks()
+        by_date_map = {}
+        for hist_date_str, hist_bundle in all_stored_ranks.items():
+            by_date_map[hist_date_str] = attach_focus_series_to_bundle(
+                dict(hist_bundle), hist_date_str
             )
+        return {
+            "by_date": by_date_map,
+            "custom_broker_240d_list": _build_fixed_latest_custom_240d(all_broker_daily_maps, all_broker_cum_maps),
+        }
 
-        if end_date_str in by_date_map and _has_valid_win(by_date_map[end_date_str], 1):
-            return {
-                "by_date": by_date_map,
-                "custom_broker_240d_list": _build_fixed_latest_custom_240d(all_broker_daily_maps, all_broker_cum_maps),
-            }
+    # 非強制重抓模式：對齊「最後一個有效分點交易日」
+    existing_bundle = by_date_map.get(end_date_str, {})
+    has_w1 = _has_valid_win(existing_bundle, 1)
+    has_w10 = _has_valid_win(existing_bundle, 10)
+    has_w20 = _has_valid_win(existing_bundle, 20)
+    has_w60 = _has_valid_win(existing_bundle, 60)
 
-    # 一般模式（非強制重抓）或關注日不在剛重抓區間內：檢查 end_date_str 是否已具備完整快取
-    cached_rank = by_date_map.get(end_date_str)
-    end_w20_b = all_focus_series.get(end_date_str, {}).get("w20", {}).get("top5_buy_series") or []
-    end_w20_s = all_focus_series.get(end_date_str, {}).get("w20", {}).get("top5_sell_series") or []
-    ready_for_end = is_broker_daily_data_ready_for_date(end_date_str)
+    w10_obj = existing_bundle.get("w10", {}) if isinstance(existing_bundle, dict) else {}
+    w20_obj = existing_bundle.get("w20", {}) if isinstance(existing_bundle, dict) else {}
+    has_10d_series = bool(w10_obj.get("top5_buy_series") or w10_obj.get("top5_sell_series"))
+    has_20d_series = bool(w20_obj.get("top5_buy_series") or w20_obj.get("top5_sell_series"))
 
-    has_end_series = bool(end_w20_b or end_w20_s)
-    if has_end_series and end_date_str == latest_trade_date_str and ready_for_end:
-        if not (_series_reaches_target_date(end_w20_b, end_date_str) or _series_reaches_target_date(end_w20_s, end_date_str)):
-            has_end_series = False
+    need_basic = not (has_w1 and has_w10 and has_w20 and has_10d_series and has_20d_series)
+    need_60d = bool(include_60d and not has_w60)
 
-    if cached_rank is not None and _has_valid_win(cached_rank, 1) and _has_valid_win(cached_rank, 10) and _has_valid_win(cached_rank, 20):
-        need_60 = include_60d and not _has_valid_win(cached_rank, 60)
-        if not need_60 and (has_end_series or not ready_for_end):
-            return {
-                "by_date": by_date_map,
-                "custom_broker_240d_list": _build_fixed_latest_custom_240d(all_broker_daily_maps, all_broker_cum_maps),
-            }
+    if not need_basic and not need_60d:
+        return {
+            "by_date": by_date_map,
+            "custom_broker_240d_list": _build_fixed_latest_custom_240d(all_broker_daily_maps, all_broker_cum_maps),
+        }
 
-    # 僅在資料庫確實尚未儲存該交易日紀錄時，才即時向富邦抓取該關注日（支援歷史交易日即時補抓）
-    end_starts = _calc_win_starts(safe_idx)
-    earliest_end_start = trade_dates_tuple[max(0, safe_idx - 120 + 1)]
-    target_wins = [1, 10, 20] + ([60] if include_60d else [])
+    # 若選取日尚未過當日 16:00 更新時機點，退回前一個有效交易日對齊
+    effective_idx = safe_idx
+    while effective_idx > 0 and not is_broker_daily_data_ready_for_date(trade_dates_tuple[effective_idx]):
+        effective_idx -= 1
+
+    eff_date_str = trade_dates_tuple[effective_idx]
+    eff_bundle = by_date_map.get(eff_date_str, {})
+    eff_has_w1 = _has_valid_win(eff_bundle, 1)
+    eff_has_w10 = _has_valid_win(eff_bundle, 10)
+    eff_has_w20 = _has_valid_win(eff_bundle, 20)
+    eff_has_w60 = _has_valid_win(eff_bundle, 60)
+    eff_w10 = eff_bundle.get("w10", {}) if isinstance(eff_bundle, dict) else {}
+    eff_w20 = eff_bundle.get("w20", {}) if isinstance(eff_bundle, dict) else {}
+    eff_has_series = bool(
+        (eff_w10.get("top5_buy_series") or eff_w10.get("top5_sell_series"))
+        and (eff_w20.get("top5_buy_series") or eff_w20.get("top5_sell_series"))
+    )
+
+    if eff_has_w1 and eff_has_w10 and eff_has_w20 and eff_has_series and (not include_60d or eff_has_w60):
+        return {
+            "by_date": by_date_map,
+            "custom_broker_240d_list": _build_fixed_latest_custom_240d(all_broker_daily_maps, all_broker_cum_maps),
+        }
+
+    win_starts = _calc_win_starts(effective_idx)
+    earliest_global_start = trade_dates_tuple[max(0, effective_idx - 120 + 1)]
+    windows_to_fetch = []
+    if not eff_has_w1:
+        windows_to_fetch.append(1)
+    if not eff_has_w10 or not eff_has_series:
+        windows_to_fetch.append(10)
+    if not eff_has_w20 or not eff_has_series:
+        windows_to_fetch.append(20)
+    if include_60d and not eff_has_w60:
+        windows_to_fetch.append(60)
+
     rank_dfs = {}
-    for w in target_wins:
-        s_str = end_starts[w]
-        df_b, df_s = fetch_stock_broker_range_ranking(code, s_str, end_date_str)
+    for w in windows_to_fetch:
+        s_str = win_starts[w]
+        df_b, df_s = fetch_stock_broker_range_ranking(code, s_str, eff_date_str)
         if (df_b is None or df_b.empty) and (df_s is None or df_s.empty):
             time.sleep(0.25)
-            df_b, df_s = fetch_stock_broker_range_ranking(code, s_str, end_date_str)
+            df_b, df_s = fetch_stock_broker_range_ranking(code, s_str, eff_date_str)
         rank_dfs[w] = (df_b, df_s)
         time.sleep(0.06)
 
-    new_bundle = dict(cached_rank) if isinstance(cached_rank, dict) else {}
-    has_any_data = False
-    for w in target_wins:
-        s_str = end_starts[w]
-        df_b, df_s = rank_dfs.get(w, (None, None))
-        b_recs = df_to_rank_records(df_b)
-        s_recs = df_to_rank_records(df_s)
-        if b_recs or s_recs:
-            has_any_data = True
-            lbl = end_date_str if w == 1 else f"{s_str} ~ {end_date_str}"
-            new_bundle[f"w{w}"] = {
-                "range_label": lbl,
-                "buy": b_recs,
-                "sell": s_recs,
-            }
+    # 若選取日期（如盤中未更新之當日）仍抓無當日 w1 分點統計，自動往前回退最近一個已更新之有效交易日（最多回退 5 日）
+    if 1 in rank_dfs:
+        df_b1, df_s1 = rank_dfs[1]
+        if (df_b1 is None or df_b1.empty) and (df_s1 is None or df_s1.empty) and effective_idx > 0:
+            for back_step in range(1, min(6, effective_idx + 1)):
+                fb_idx = effective_idx - back_step
+                fb_date_str = trade_dates_tuple[fb_idx]
+                fb_bundle = by_date_map.get(fb_date_str, {})
+                if _has_valid_win(fb_bundle, 1) and _has_valid_win(fb_bundle, 10) and _has_valid_win(fb_bundle, 20):
+                    return {
+                        "by_date": by_date_map,
+                        "custom_broker_240d_list": _build_fixed_latest_custom_240d(all_broker_daily_maps, all_broker_cum_maps),
+                    }
+                fb_b1, fb_s1 = fetch_stock_broker_range_ranking(code, fb_date_str, fb_date_str)
+                if (fb_b1 is not None and not fb_b1.empty) or (fb_s1 is not None and not fb_s1.empty):
+                    effective_idx = fb_idx
+                    eff_date_str = fb_date_str
+                    eff_bundle = by_date_map.get(eff_date_str, {})
+                    win_starts = _calc_win_starts(effective_idx)
+                    earliest_global_start = trade_dates_tuple[max(0, effective_idx - 120 + 1)]
+                    rank_dfs = {1: (fb_b1, fb_s1)}
+                    for w_rem in ([10, 20] + ([60] if include_60d else [])):
+                        s_rem = win_starts[w_rem]
+                        rb, rs = fetch_stock_broker_range_ranking(code, s_rem, eff_date_str)
+                        rank_dfs[w_rem] = (rb, rs)
+                        time.sleep(0.06)
+                    windows_to_fetch = list(rank_dfs.keys())
+                    break
+                time.sleep(0.08)
 
-    if has_any_data:
-        storage.save_broker_range_rank(
-            end_date_str,
-            new_bundle,
-            sync_cloud=(end_date_str == latest_trade_date_str)
-        )
-
-    broker_df_cache = {}
+    shared_broker_df_cache = {}
     for w in (10, 20):
-        s_str = end_starts[w]
+        if w not in rank_dfs:
+            continue
+        s_str = win_starts[w]
         df_b, df_s = rank_dfs.get(w, (None, None))
         for side_key, df_side in (("buy", df_b), ("sell", df_s)):
             if df_side is None or df_side.empty:
@@ -681,70 +727,52 @@ def get_cached_broker_payload(
                 tot_net = int(row.get("買賣超(張)", 0) or 0)
                 if not b_name or not d_url:
                     continue
-                if b_name not in broker_df_cache:
+                if b_name not in shared_broker_df_cache:
                     df_fresh = fetch_single_broker_daily_series(
-                        d_url, earliest_end_start, end_date_str
+                        d_url, earliest_global_start, eff_date_str
                     )
-                    broker_df_cache[b_name] = df_fresh
+                    shared_broker_df_cache[b_name] = df_fresh
                     if df_fresh is not None and not df_fresh.empty:
                         storage.save_broker_daily_trades(b_name, df_fresh, sync_cloud=False)
                     time.sleep(0.06)
-                df_cached_b = broker_df_cache.get(b_name)
+                df_cached_b = shared_broker_df_cache.get(b_name)
                 if df_cached_b is not None and not df_cached_b.empty:
                     df_win = df_cached_b[
-                        (df_cached_b["日期"] >= s_str) & (df_cached_b["日期"] <= end_date_str)
+                        (df_cached_b["日期"] >= s_str) & (df_cached_b["日期"] <= eff_date_str)
                     ].copy()
                     if not df_win.empty:
                         storage.save_broker_focus_daily_series(
-                            focus_date=end_date_str,
+                            focus_date=eff_date_str,
                             window_days=w,
                             side=side_key,
                             rank_no=rank_idx,
                             broker_name=b_name,
                             total_net=tot_net,
                             df_trades=df_win,
-                            sync_cloud=(end_date_str == latest_trade_date_str and rank_idx == 1 and side_key == "buy")
+                            sync_cloud=False
                         )
 
-    if has_any_data:
-        all_focus_series = storage.load_all_broker_focus_daily_series()
-        all_broker_daily_maps, all_broker_cum_maps = _load_all_broker_daily_maps(storage)
-        by_date_map[end_date_str] = attach_focus_series_to_bundle(
-            new_bundle,
-            end_date_str
-        )
+    merged_bundle = dict(eff_bundle) if isinstance(eff_bundle, dict) else {}
+    for w in windows_to_fetch:
+        s_str = win_starts[w]
+        df_b, df_s = rank_dfs.get(w, (None, None))
+        rng_lbl = s_str if w == 1 else f"{s_str} ~ {eff_date_str}"
+        merged_bundle[f"w{w}"] = {
+            "buy": df_to_rank_records(df_b),
+            "sell": df_to_rank_records(df_s),
+            "range_label": rng_lbl,
+        }
+
+    if merged_bundle.get("w1", {}).get("buy") or merged_bundle.get("w1", {}).get("sell"):
+        storage.save_broker_range_rank(eff_date_str, merged_bundle, sync_cloud=False)
+    storage.push_cloud_if_dirty()
+
+    all_focus_series = storage.load_all_broker_focus_daily_series()
+    all_broker_daily_maps, all_broker_cum_maps = _load_all_broker_daily_maps(storage)
+    merged_bundle = attach_focus_series_to_bundle(merged_bundle, eff_date_str)
+    by_date_map[eff_date_str] = merged_bundle
 
     return {
         "by_date": by_date_map,
         "custom_broker_240d_list": _build_fixed_latest_custom_240d(all_broker_daily_maps, all_broker_cum_maps),
     }
-
-
-def backfill_broker_range_for_stock(
-    pure_code: str,
-    trade_dates_tuple: tuple,
-    base_date_str: str,
-    lookback_days: int = 1
-) -> int:
-    """依據指定「資料維護基準日」往前回溯 `lookback_days` 個交易日，逐日增補分點統計與分點日況。"""
-    code = str(pure_code or "").strip().upper()
-    if not code or not is_tw_stock_or_etf(code) or not trade_dates_tuple:
-        return 0
-    n_days = max(1, int(lookback_days or 1))
-    b_norm = str(base_date_str or "").strip()[:10]
-    valid_indices = [i for i, d in enumerate(trade_dates_tuple) if str(d)[:10] <= b_norm]
-    if not valid_indices:
-        return 0
-    anchor_idx = valid_indices[-1]
-    get_cached_broker_payload(
-        stock_id=code,
-        trade_dates_tuple=trade_dates_tuple,
-        target_end_idx=anchor_idx,
-        force_refresh=True,
-        include_60d=False,
-        broker_force_days=n_days,
-        broker_base_date=b_norm
-    )
-    return min(n_days, anchor_idx + 1)
-
-## EOF app_broker_cache.py
