@@ -1,8 +1,8 @@
-/* mchart_top_component/lines_engine.js | 版本: v202612102234 */
+/* mchart_top_component/lines_engine.js | 版本: v202612102247 */
 (function() {
   "use strict";
 
-  var LINES_ENGINE_VERSION = "202612102234";
+  var LINES_ENGINE_VERSION = "202612102247";
 
   // 同時檢查 lineType === "sr" 或 id 以 "sr_" 開頭，確保後端序列化白名單濾除自訂欄位後仍 100% 識別為水平支撐壓力線
   function isSrLine(tl) {
@@ -132,6 +132,9 @@
     }, 2600);
   }
 
+  // 【修訂說明 2026-12-10 v202612102247】【修改目的與防呆防錯原因】：
+  // 1. 修改目的：將 0.618 支撐線文字與試算價位標籤改為置中於可視射線正中央（xanchor: "center"），避免靠右遮擋最近交易日 K 線與資訊。
+  // 2. 防呆防錯原因：以可視區間 [visStart, visEnd] 取中點 (visStart + visEnd) / 2.0，左右縮放平移時標籤始終落在可見線段中央。
   function buildFib618Annotations(state, r0, r1, fmtNum) {
     var anns = [];
     var lastIdx = (state.totalPoints > 0) ? (state.totalPoints - 1) : 0;
@@ -141,25 +144,25 @@
       var fp = computeFib618Params(tl);
       if (!fp) continue;
       var endX = Math.max(fp.startX, lastIdx);
-      if (endX >= r0 && fp.startX <= r1) {
-        var labelX = Math.min(r1 - 0.15, endX);
-        if (labelX >= fp.startX - 0.1) {
-          anns.push({
-            x: labelX,
-            y: fp.fibY,
-            xref: "x",
-            yref: "y",
-            xanchor: "right",
-            yanchor: "bottom",
-            text: "<b>0.618: " + fmtNum(fp.fibY) + "</b>",
-            font: { size: 10.5, color: "#6d28d9" },
-            bgcolor: "rgba(255,255,255,0.88)",
-            bordercolor: "#c4b5fd",
-            borderwidth: 1,
-            borderpad: 1.5,
-            showarrow: false
-          });
-        }
+      var visStart = Math.max(r0, fp.startX);
+      var visEnd = Math.min(r1, endX);
+      if (visEnd >= visStart) {
+        var labelX = (visStart + visEnd) / 2.0;
+        anns.push({
+          x: labelX,
+          y: fp.fibY,
+          xref: "x",
+          yref: "y",
+          xanchor: "center",
+          yanchor: "bottom",
+          text: "<b>0.618: " + fmtNum(fp.fibY) + "</b>",
+          font: { size: 10.5, color: "#6d28d9" },
+          bgcolor: "rgba(255,255,255,0.88)",
+          bordercolor: "#c4b5fd",
+          borderwidth: 1,
+          borderpad: 1.5,
+          showarrow: false
+        });
       }
     }
     return anns;
