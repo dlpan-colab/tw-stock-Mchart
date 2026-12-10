@@ -1,0 +1,125 @@
+/* mchart_top_component/styles.css | 版本: v202612102207 */
+html, body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
+}
+.frame-root { width: 100%; box-sizing: border-box; }
+.pane-info-bar {
+  font-size: 12px;
+  color: #1e293b;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 5px;
+  padding: 4px 8px;
+  line-height: 1.45;
+  white-space: normal;
+  word-break: break-word;
+}
+.tag-lbl { color: #334155; margin-right: 3px; }
+.val-up { color: #dc2626; font-weight: 700; }
+.val-dn { color: #16a34a; font-weight: 700; }
+.touch-plot-box {
+  position: relative;
+  width: 100%;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.sync-crosshair-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(15, 23, 42, 0.45);
+  pointer-events: none;
+  display: none;
+  z-index: 20;
+}
+.sync-price-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: rgba(15, 23, 42, 0.35);
+  pointer-events: none;
+  display: none;
+  z-index: 20;
+}
+.touch-plot-box .infolayer,
+.touch-plot-box .annotation-text-g,
+.touch-plot-box g.annotation { pointer-events: none !important; }
+.tl-toolbar-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 3px 6px;
+  margin-bottom: 2px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 5px;
+}
+.tl-btn {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid #94a3b8;
+  background: #fff;
+  color: #1e293b;
+  cursor: pointer;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.tl-btn.active { background: #0f172a; color: #fff; border-color: #0f172a; }
+.tl-btn-sr { border-color: #2563eb; color: #1d4ed8; }
+.tl-btn-sr.active { background: #2563eb; color: #fff; border-color: #1d4ed8; }
+.tl-btn-fib { border-color: #7c3aed; color: #6d28d9; }
+.tl-btn-fib.active { background: #7c3aed; color: #fff; border-color: #6d28d9; }
+.tl-hint { font-size: 11px; color: #0f172a; font-weight: bold; }
+.tl-sync-badge { font-size: 10.5px; color: #2563eb; font-weight: 600; }
+.tl-ver-badge { font-size: 10px; color: #64748b; margin-left: auto; font-family: monospace; }
+.tl-modal-mask {
+  position: absolute;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.35);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 2000;
+}
+.tl-modal-box {
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 12px 16px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
+  max-width: 290px;
+  width: 86%;
+  text-align: center;
+}
+.tl-modal-title { font-size: 13.5px; font-weight: bold; color: #0f172a; margin-bottom: 6px; }
+.tl-modal-desc { font-size: 12px; color: #475569; margin-bottom: 12px; line-height: 1.45; }
+.tl-modal-btns { display: flex; justify-content: center; gap: 10px; }
+.tl-btn-del {
+  background: #dc2626;
+  color: #fff;
+  border: none;
+  border-radius: 5px;
+  padding: 5px 14px;
+  font-size: 12.5px;
+  font-weight: bold;
+  cursor: pointer;
+}
+.tl-btn-cancel {
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  padding: 5px 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
