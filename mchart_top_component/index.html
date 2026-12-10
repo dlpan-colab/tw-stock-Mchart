@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- mchart_top_component/index.html | 版本: v202612102203 -->
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8" />
@@ -81,8 +82,11 @@ html, body {
 .tl-btn.active { background: #0f172a; color: #fff; border-color: #0f172a; }
 .tl-btn-sr { border-color: #2563eb; color: #1d4ed8; }
 .tl-btn-sr.active { background: #2563eb; color: #fff; border-color: #1d4ed8; }
+.tl-btn-fib { border-color: #7c3aed; color: #6d28d9; }
+.tl-btn-fib.active { background: #7c3aed; color: #fff; border-color: #6d28d9; }
 .tl-hint { font-size: 11px; color: #0f172a; font-weight: bold; }
 .tl-sync-badge { font-size: 10.5px; color: #2563eb; font-weight: 600; }
+.tl-ver-badge { font-size: 10px; color: #64748b; margin-left: auto; font-family: monospace; }
 .tl-modal-mask {
   position: absolute;
   inset: 0;
@@ -150,6 +154,8 @@ html, body {
 
 <script>
 (function() {
+  var COMPONENT_VERSION = "202612102203";
+
   var PLOTLY_LOCKED_CFG = {
     displayModeBar: false,
     responsive: true,
@@ -234,7 +240,7 @@ html, body {
     }, "*");
   }
 
-  // 全域狀態（隨 streamlit:render 更新；drawMode: "" | "trend" | "sr"）
+  // 全域狀態（隨 streamlit:render 更新；drawMode: "" | "trend" | "sr" | "fib618"）
   var state = {
     renderKey: "",
     pureTicker: "",
@@ -272,11 +278,38 @@ html, body {
     return (tl.lineType === "sr") || (String(tl.id || "").indexOf("sr_") === 0);
   }
 
+  // 【修訂說明 2026-12-10 v202612102203】【修改目的與防呆防錯原因】：
+  // 同時檢查 lineType === "fib618" 或 id 以 "fib618_" 開頭，確保雲端 JSON 濾除自訂欄位後仍 100% 識別為 0.618 支撐射線。
+  function isFib618Line(tl) {
+    if (!tl) return false;
+    return (tl.lineType === "fib618") || (String(tl.id || "").indexOf("fib618_") === 0);
+  }
+
+  function computeFib618Params(tl) {
+    var x1 = Number(tl.idx1), y1 = Number(tl.y1);
+    var x2 = Number(tl.idx2), y2 = Number(tl.y2);
+    if (isNaN(x1) || isNaN(y1) || isNaN(x2) || isNaN(y2)) return null;
+    if (Math.abs(y2 - y1) < 1e-9) return null;
+    var highP = Math.max(y1, y2);
+    var lowP = Math.min(y1, y2);
+    var fibY = highP - (highP - lowP) * 0.618;
+    // 射線起點：兩端點連線段與水平線 Y = fibY 之交點
+    var t = (fibY - y1) / (y2 - y1);
+    var startX = x1 + (x2 - x1) * t;
+    return {
+      highP: highP,
+      lowP: lowP,
+      fibY: fibY,
+      startX: startX
+    };
+  }
+
   function normalizeTrendLines(list) {
     if (!Array.isArray(list)) return [];
     return list.map(function(item) {
       var copy = Object.assign({}, item);
       if (isSrLine(copy)) copy.lineType = "sr";
+      else if (isFib618Line(copy)) copy.lineType = "fib618";
       return copy;
     });
   }
@@ -357,6 +390,35 @@ html, body {
 
   function buildTopAnnotations(r0, r1) {
     var anns = state.baseAnns.slice();
+    // 0.618 支撐線價位標籤（顯示於射線右側末端上方）
+    var lastIdx = (state.totalPoints > 0) ? (state.totalPoints - 1) : 0;
+    for (var f = 0; f < state.trendLines.length; f++) {
+      var tl = state.trendLines[f];
+      if (!isFib618Line(tl)) continue;
+      var fp = computeFib618Params(tl);
+      if (!fp) continue;
+      var endX = Math.max(fp.startX, lastIdx);
+      if (endX >= r0 && fp.startX <= r1) {
+        var labelX = Math.min(r1 - 0.15, endX);
+        if (labelX >= fp.startX - 0.1) {
+          anns.push({
+            x: labelX,
+            y: fp.fibY,
+            xref: "x",
+            yref: "y",
+            xanchor: "right",
+            yanchor: "bottom",
+            text: "<b>0.618: " + fmtNum(fp.fibY) + "</b>",
+            font: { size: 10.5, color: "#6d28d9" },
+            bgcolor: "rgba(255,255,255,0.88)",
+            bordercolor: "#c4b5fd",
+            borderwidth: 1,
+            borderpad: 1.5,
+            showarrow: false
+          });
+        }
+      }
+    }
     if (state.weatherEnabled) {
       anns.push({
         x: 0.0,
@@ -431,22 +493,35 @@ html, body {
     return { p: [pMin - pad, pMax + pad], v: [vBot, vTop] };
   }
 
-  // 【修訂說明 2026-12-09】【修改目的與防呆防錯原因】：
-  // 1. 修改目的：一般趨勢線改為射線型線段，以兩點中離最近交易日最遠（索引較小）之端點為起點，穿過另一端點向右延伸至最近交易日（totalPoints - 1）為止。
-  // 2. 防呆防錯原因：無論使用者點擊順序為「先左後右」或「先右後左」，皆統一以 Math.min(x1, x2) 為起點、Math.max(xStart, totalPoints - 1) 為終點並與可視視窗 [r0, r1] 及價位上下界 [yMin, yMax] 裁切，確保點擊刪除命中區與繪圖完全一致。
+  // 【修訂說明 2026-12-10 v202612102203】【修改目的與防呆防錯原因】：
+  // 1. 修改目的：支援三種線段裁切：
+  //    (a) 支撐壓力線（sr）：自該交易日 x1 向右水平延伸至最近交易日；
+  //    (b) 0.618 支撐線（fib618）：自兩點連線段通過 Y = H - (H - L) * 0.618 之交點 startX 起，向右水平延伸至最近交易日；
+  //    (c) 一般趨勢線（trend）：自兩點中離最近交易日最遠（索引較小）端點起，穿過另一端點向右延伸至最近交易日。
+  // 2. 防呆防錯原因：統一與可視視窗 [r0, r1] 及價位上下界 [yMin, yMax] 裁切，確保點擊刪除命中區與繪圖完全一致。
   function computeClippedLineSegment(tl, r0, r1, yMin, yMax) {
     var srFlag = isSrLine(tl);
+    var fibFlag = isFib618Line(tl);
     var x1 = Number(tl.idx1), y1 = Number(tl.y1);
     var x2 = (srFlag && state.totalPoints > 0) ? (state.totalPoints - 1) : Number(tl.idx2);
     var y2 = srFlag ? y1 : Number(tl.y2);
     if (isNaN(x1) || isNaN(x2)) return null;
     if (srFlag) {
       if (y1 < yMin - 1e-9 || y1 > yMax + 1e-9) return null;
-      // 嚴格禁止支撐壓力線往該交易日（x1）左邊延伸，僅自 x1 起向右延伸至最近交易日 x2
       var sx0 = Math.max(r0, x1);
       var sx1 = Math.min(r1, Math.max(x1, x2));
       if (sx1 < sx0 - 1e-9) return null;
       return { pA: { x: sx0, y: y1 }, pB: { x: sx1, y: y1 } };
+    }
+    if (fibFlag) {
+      var fp = computeFib618Params(tl);
+      if (!fp) return null;
+      if (fp.fibY < yMin - 1e-9 || fp.fibY > yMax + 1e-9) return null;
+      var fibEndX = (state.totalPoints > 0) ? Math.max(fp.startX, state.totalPoints - 1) : Math.max(x1, x2);
+      var fx0 = Math.max(r0, fp.startX);
+      var fx1 = Math.min(r1, fibEndX);
+      if (fx1 < fx0 - 1e-9) return null;
+      return { pA: { x: fx0, y: fp.fibY }, pB: { x: fx1, y: fp.fibY }, fibStartX: fp.startX, fibY: fp.fibY };
     }
     if (x1 === x2) return null;
     var m = (y2 - y1) / (x2 - x1);
@@ -484,13 +559,15 @@ html, body {
     for (var i = 0; i < state.trendLines.length; i++) {
       var tl = state.trendLines[i];
       var srFlag = isSrLine(tl);
+      var fibFlag = isFib618Line(tl);
       var seg = computeClippedLineSegment(tl, r0, r1, yMin, yMax);
       if (!seg) continue;
       var isSel = (state.selectedLineId && tl.id === state.selectedLineId);
-      // 支撐壓力線採藍色（#2563eb）、線寬粗 1 號（3.0）；一般趨勢線採黑色（#0f172a）、線寬 2.0
-      var baseCol = srFlag ? "#2563eb" : "#0f172a";
+      // 支撐壓力線：藍色實線（#2563eb, 3.0）；0.618支撐線：紫色虛線（#7c3aed, 2.5）；一般趨勢線：黑色實線（#0f172a, 2.0）
+      var baseCol = srFlag ? "#2563eb" : (fibFlag ? "#7c3aed" : "#0f172a");
       var lineCol = isSel ? "#f59e0b" : baseCol;
-      var lineW = srFlag ? (isSel ? 4.0 : 3.0) : (isSel ? 3.0 : 2.0);
+      var lineW = srFlag ? (isSel ? 4.0 : 3.0) : (fibFlag ? (isSel ? 3.5 : 2.5) : (isSel ? 3.0 : 2.0));
+      var lineDash = fibFlag ? "dash" : "solid";
       shapes.push({
         type: "line",
         xref: "x",
@@ -499,11 +576,18 @@ html, body {
         y0: seg.pA.y,
         x1: seg.pB.x,
         y1: seg.pB.y,
-        line: { color: lineCol, width: lineW, dash: "solid" }
+        line: { color: lineCol, width: lineW, dash: lineDash }
       });
       var spanX = Math.max(0.18, (r1 - r0) * 0.008);
       var spanY = Math.max(0.05, (yMax - yMin) * 0.015);
-      var anchorPts = srFlag ? [{ ix: tl.idx1, iy: tl.y1 }] : [{ ix: tl.idx1, iy: tl.y1 }, { ix: tl.idx2, iy: tl.y2 }];
+      var anchorPts = [];
+      if (srFlag) {
+        anchorPts = [{ ix: tl.idx1, iy: tl.y1 }];
+      } else if (fibFlag && seg.fibStartX !== undefined) {
+        anchorPts = [{ ix: seg.fibStartX, iy: seg.fibY }];
+      } else {
+        anchorPts = [{ ix: tl.idx1, iy: tl.y1 }, { ix: tl.idx2, iy: tl.y2 }];
+      }
       anchorPts.forEach(function(pt) {
         if (pt.ix >= r0 && pt.ix <= r1) {
           shapes.push({
@@ -523,6 +607,7 @@ html, body {
     if (state.pendingPt && state.pendingPt.idx >= r0 && state.pendingPt.idx <= r1) {
       var spanX2 = Math.max(0.22, (r1 - r0) * 0.01);
       var spanY2 = Math.max(0.06, (yMax - yMin) * 0.018);
+      var pendCol = (state.drawMode === "fib618") ? "#7c3aed" : "#0f172a";
       shapes.push({
         type: "circle",
         xref: "x",
@@ -531,7 +616,7 @@ html, body {
         x1: state.pendingPt.idx + spanX2,
         y0: state.pendingPt.y - spanY2,
         y1: state.pendingPt.y + spanY2,
-        fillcolor: "#0f172a",
+        fillcolor: pendCol,
         line: { color: "#f59e0b", width: 1.8 }
       });
     }
@@ -541,7 +626,9 @@ html, body {
   function refreshTopShapes() {
     if (!elTop || !elTop._fullLayout) return;
     var vb = calcBounds(state.currentR0, state.currentR1);
-    Plotly.relayout(elTop, { shapes: buildAllShapes(state.currentR0, state.currentR1, vb.p) });
+    var upd = { shapes: buildAllShapes(state.currentR0, state.currentR1, vb.p) };
+    upd["annotations"] = buildTopAnnotations(state.currentR0, state.currentR1);
+    Plotly.relayout(elTop, upd);
   }
 
   function pointToSegmentDistPx(px, py, ax, ay, bx, by) {
@@ -577,13 +664,20 @@ html, body {
     state.selectedLineId = tl.id;
     refreshTopShapes();
     var srFlag = isSrLine(tl);
+    var fibFlag = isFib618Line(tl);
     if (modalTitleEl) {
-      modalTitleEl.textContent = srFlag ? "刪除支撐壓力線確認" : "刪除趨勢線確認";
+      modalTitleEl.textContent = srFlag ? "刪除支撐壓力線確認" : (fibFlag ? "刪除 0.618 支撐線確認" : "刪除趨勢線確認");
     }
     if (modalDescEl) {
       if (srFlag) {
         var srLabel = (tl.kind === "high") ? "水平壓力線（最高價）" : "水平支撐線（最低價）";
         modalDescEl.innerHTML = "確定要刪除自「<b>" + tl.d1 + "</b> (" + fmtNum(tl.y1) + ")」起算至最近交易日之" + srLabel + "嗎？";
+      } else if (fibFlag) {
+        var fp = computeFib618Params(tl);
+        var fibValTxt = fp ? fmtNum(fp.fibY) : "-";
+        var hValTxt = fp ? fmtNum(fp.highP) : fmtNum(tl.y1);
+        var lValTxt = fp ? fmtNum(fp.lowP) : fmtNum(tl.y2);
+        modalDescEl.innerHTML = "確定要刪除區間高 <b>" + hValTxt + "</b> 與低 <b>" + lValTxt + "</b> 試算之 0.618 支撐線（<b>" + fibValTxt + "</b>）嗎？";
       } else {
         var kindTxt = (tl.kind === "high") ? "最高點" : "最低點";
         modalDescEl.innerHTML = "確定要刪除「<b>" + tl.d1 + "</b> (" + fmtNum(tl.y1) + ") 至 <b>" + tl.d2 + "</b> (" + fmtNum(tl.y2) + ")」之" + kindTxt + "趨勢線嗎？";
@@ -660,7 +754,8 @@ html, body {
       return;
     }
 
-    if (state.drawMode === "trend") {
+    if (state.drawMode === "trend" || state.drawMode === "fib618") {
+      var isFibMode = (state.drawMode === "fib618");
       var idx = Math.round(xa.p2c(relX - pL));
       if (idx < 0 || idx >= state.totalPoints) return;
       var clickPrice = ya.p2c(relY - pT);
@@ -675,9 +770,12 @@ html, body {
         renderToolbar();
         return;
       }
+      if (isFibMode && Math.abs(snapY - state.pendingPt.y) < 1e-9) {
+        return;
+      }
       var newLine = {
-        id: "tl_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
-        lineType: "trend",
+        id: (isFibMode ? "fib618_" : "tl_") + Date.now() + "_" + Math.floor(Math.random() * 1000),
+        lineType: isFibMode ? "fib618" : "trend",
         idx1: state.pendingPt.idx,
         y1: state.pendingPt.y,
         d1: state.pendingPt.date,
@@ -702,13 +800,18 @@ html, body {
     if (!tlBarEl) return;
     var isTrendActive = (state.drawMode === "trend");
     var isSrActive = (state.drawMode === "sr");
+    var isFibActive = (state.drawMode === "fib618");
     var hintTxt = "";
     if (isTrendActive) {
       hintTxt = state.pendingPt
-        ? ('<span class="tl-hint">已選第1點(' + state.pendingPt.date + " " + (state.pendingPt.kind === "high" ? "高" : "低") + fmtNum(state.pendingPt.y) + ")，請左右鍵點第2日高/低點</span>")
-        : '<span class="tl-hint">請左右鍵點選第1日高/低點</span>';
+        ? ('<span class="tl-hint">已選第1點(' + state.pendingPt.date + " " + (state.pendingPt.kind === "high" ? "高" : "低") + fmtNum(state.pendingPt.y) + ")，請點第2日高/低點</span>")
+        : '<span class="tl-hint">請點選第1日高/低點</span>';
     } else if (isSrActive) {
       hintTxt = '<span class="tl-hint" style="color:#1d4ed8;">請點選交易日上方(畫最高價壓力線)或下方(畫最低價支撐線)</span>';
+    } else if (isFibActive) {
+      hintTxt = state.pendingPt
+        ? ('<span class="tl-hint" style="color:#6d28d9;">已選第1點(' + state.pendingPt.date + " " + fmtNum(state.pendingPt.y) + ")，請點另一端高/低點試算0.618</span>")
+        : '<span class="tl-hint" style="color:#6d28d9;">請依序點選頭(最高價)與底(最低價)兩點</span>';
     } else if (state.syncStatusTxt) {
       hintTxt = '<span class="tl-sync-badge">' + state.syncStatusTxt + "</span>";
     }
@@ -719,7 +822,11 @@ html, body {
       '<button type="button" id="mc_btn_sr" class="tl-btn tl-btn-sr' + (isSrActive ? " active" : "") + '">' +
         (isSrActive ? "✖ 取消支撐壓力" : "📏 畫支撐壓力線") +
       "</button>" +
-      hintTxt;
+      '<button type="button" id="mc_btn_fib" class="tl-btn tl-btn-fib' + (isFibActive ? " active" : "") + '">' +
+        (isFibActive ? "✖ 取消0.618" : "🔢 0.618支撐線") +
+      "</button>" +
+      hintTxt +
+      '<span class="tl-ver-badge">v' + COMPONENT_VERSION + "</span>";
 
     var btnTl = document.getElementById("mc_btn_tl");
     if (btnTl) {
@@ -737,6 +844,17 @@ html, body {
       btnSr.onclick = function(ev) {
         ev.stopPropagation();
         state.drawMode = isSrActive ? "" : "sr";
+        state.pendingPt = null;
+        refreshTopShapes();
+        renderToolbar();
+        sendSetFrameHeight();
+      };
+    }
+    var btnFib = document.getElementById("mc_btn_fib");
+    if (btnFib) {
+      btnFib.onclick = function(ev) {
+        ev.stopPropagation();
+        state.drawMode = isFibActive ? "" : "fib618";
         state.pendingPt = null;
         refreshTopShapes();
         renderToolbar();
@@ -784,8 +902,14 @@ html, body {
       state.currentR1 = r1;
       var vb = calcBounds(r0, r1);
       broadcastToSiblings({ type: "MCHART_SYNC_XRANGE", r0: r0, r1: r1 });
-      var relUpd = { "xaxis.range": [r0, r1], "xaxis2.range": [r0, r1], "yaxis.range": vb.p, "yaxis2.range": vb.v, "shapes": buildAllShapes(r0, r1, vb.p) };
-      if (state.weatherEnabled) relUpd["annotations"] = buildTopAnnotations(r0, r1);
+      var relUpd = {
+        "xaxis.range": [r0, r1],
+        "xaxis2.range": [r0, r1],
+        "yaxis.range": vb.p,
+        "yaxis2.range": vb.v,
+        "shapes": buildAllShapes(r0, r1, vb.p),
+        "annotations": buildTopAnnotations(r0, r1)
+      };
       Plotly.relayout(elTop, relUpd).finally(function() { setTimeout(function() { state.isUpdating = false; }, 8); });
     });
 
@@ -796,8 +920,14 @@ html, body {
         state.currentR0 = msg.r0;
         state.currentR1 = msg.r1;
         var vb = calcBounds(state.currentR0, state.currentR1);
-        var relUpd = { "xaxis.range": [state.currentR0, state.currentR1], "xaxis2.range": [state.currentR0, state.currentR1], "yaxis.range": vb.p, "yaxis2.range": vb.v, "shapes": buildAllShapes(state.currentR0, state.currentR1, vb.p) };
-        if (state.weatherEnabled) relUpd["annotations"] = buildTopAnnotations(state.currentR0, state.currentR1);
+        var relUpd = {
+          "xaxis.range": [state.currentR0, state.currentR1],
+          "xaxis2.range": [state.currentR0, state.currentR1],
+          "yaxis.range": vb.p,
+          "yaxis2.range": vb.v,
+          "shapes": buildAllShapes(state.currentR0, state.currentR1, vb.p),
+          "annotations": buildTopAnnotations(state.currentR0, state.currentR1)
+        };
         Plotly.relayout(elTop, relUpd).finally(function() { setTimeout(function() { state.isUpdating = false; }, 8); });
       } else if (msg.type === "MCHART_SYNC_FOCUS" && msg.idx >= 0) {
         renderInfo(msg.idx);
@@ -919,7 +1049,6 @@ html, body {
     var cloudReady = Boolean(args.cloud_trend_ready);
     var loc = getLocalState(pureTicker);
 
-    // 智慧合併雲端與本機線段：當本機標記 dirty（剛新增或刪除線段尚未收到包含該變更的 rerun 回傳）時，優先保留本機狀態不被舊雲端清單洗掉
     if (loc.dirty) {
       if (areLineListsEqual(cloudLines, loc.lines)) {
         state.trendLines = cloudLines.slice();
