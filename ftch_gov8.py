@@ -1,9 +1,8 @@
 """
 ftch_gov8.py - 大盤加權(^TWII)與櫃買(^TWOII)三大法人日統計及八大官股個股買賣超統計與8行庫日況模組
 (自 data_fetcher.py 依邏輯職責拆分，維持既有 HiStock broker8 解析、前景雲端推送與原生字典彙總機制)
-版本: 202612022130
+版本: 202612102348
 """
-
 import os
 import re
 import gc
@@ -21,7 +20,7 @@ from ftch_kline_chip import fetch_stock_daily_k
 from ftch_inst_margin import fetch_market_index_institutional_data
 
 MODULE_NAME = "ftch_gov8"
-MODULE_VERSION = "202612022130"
+MODULE_VERSION = "202612102348"
 
 EIGHT_GOV_BROKERS = [
     ("合作金庫", ("合庫", "合作金庫"), "b_heku"),
@@ -57,14 +56,12 @@ def _fetch_histock_broker8_single_day(pure_code: str, target_date_str: str) -> t
     code = str(pure_code or "").strip().upper()
     if not is_tw_index_with_gov_brokers(code):
         return "", []
-
     is_otc = (code == "^TWOII")
     d_clean = str(target_date_str or "").strip()[:10]
     if is_otc:
         url = f"https://histock.tw/stock/broker8.aspx?no=TWOI&d={d_clean}" if d_clean else "https://histock.tw/stock/broker8.aspx?no=TWOI"
     else:
         url = f"https://histock.tw/stock/broker8.aspx?d={d_clean}" if d_clean else "https://histock.tw/stock/broker8.aspx"
-
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
         "Referer": "https://histock.tw/stock/broker8.aspx"
@@ -103,7 +100,6 @@ def _fetch_histock_broker8_single_day(pure_code: str, target_date_str: str) -> t
     actual_iso_date = d_clean
     now_tw = datetime.utcnow() + timedelta(hours=8)
     ref_year = int(d_clean[:4]) if (d_clean and len(d_clean) >= 4 and d_clean[:4].isdigit()) else now_tw.year
-
     for hd in soup.find_all(["h2", "h3", "h4"]):
         htxt = re.sub(r"\s+", " ", hd.get_text(" ", strip=True))
         if "八大官股" in htxt and ("買超排名" in htxt or "賣超排名" in htxt):
@@ -123,7 +119,6 @@ def _fetch_histock_broker8_single_day(pure_code: str, target_date_str: str) -> t
 
     stock_records_map = {}
     table_seq = 0
-
     for tbl in soup.find_all("table"):
         trs = tbl.find_all("tr")
         if not trs:
@@ -132,7 +127,6 @@ def _fetch_histock_broker8_single_day(pure_code: str, target_date_str: str) -> t
         bank_cols_found = [c for c in hdr_cells if _match_bank_col(c)]
         if len(bank_cols_found) < 4:
             continue
-
         side_label = "buy" if table_seq == 0 else "sell"
         prev_hd = tbl.find_previous(["h2", "h3", "h4"])
         if prev_hd:
@@ -190,7 +184,6 @@ def _fetch_histock_broker8_single_day(pure_code: str, target_date_str: str) -> t
                 rec = _parse_token_row(leaf_vals)
                 if rec and rec["stock_name"]:
                     stock_records_map[rec["stock_name"]] = rec
-
         for tr in trs[1:]:
             cells = [re.sub(r"\s+", " ", td.get_text(" ", strip=True)) for td in tr.find_all(["td", "th"])]
             rec = _parse_token_row(cells)
@@ -199,7 +192,6 @@ def _fetch_histock_broker8_single_day(pure_code: str, target_date_str: str) -> t
 
     if not stock_records_map:
         return "", []
-
     return d_clean or actual_iso_date, list(stock_records_map.values())
 
 
@@ -209,17 +201,15 @@ def batch_sync_tw_index_gov_brokers(
     progress_callback=None
 ) -> str:
     """
-    【修訂說明 2026-12-02】【修改目的與防呆防錯原因】：
-    1. 修改目的：擴充為「加權指數／櫃買指數三大法人及八大官股日統計維護」批次增補入口，
-       針對 `^TWII` 與 `^TWOII` 在 `[start_pos, anchor_pos]` 區間內同步檢查並補齊三大法人與八大官股前30買賣超個股明細。
-    2. 防呆防錯原因：嚴格驗證 `_fetch_histock_broker8_single_day` 回傳日期必須等於目標交易日 `d_str` 才寫入資料庫，
-       杜絕基準日（如 `2026-12-01`）資料錯寫至其他日期。
+    【修訂說明 2026-12-10 v202612102348】【修改目的與防呆防錯原因】：
+    1. 修改目的：將已存在交易日之完整性略過門檻由 `>= 50` 調整為 `>= 35`，避免買超前30與賣超前30
+       經同日同股去重後筆數為 45～49 筆的交易日於每次執行批次增補時重複抓檔重工。
+    2. 防呆防錯原因：既可防範抓到殘缺半頁（< 35 筆），亦可 100% 略過已完整抓過之歷史交易日。
     """
     n_days = max(1, int(lookback_days or 1))
     b_norm = _normalize_date_str(base_date_str) or str(base_date_str).strip()[:10]
     targets = [("^TWII", "加權指數"), ("^TWOII", "櫃買指數")]
     tot_targets = len(targets)
-
     total_inst_added = 0
     total_added_days = 0
     total_skipped_days = 0
@@ -284,7 +274,7 @@ def batch_sync_tw_index_gov_brokers(
                 exist_counts[dk] = exist_counts.get(dk, 0) + 1
 
         for d_idx, d_str in enumerate(reversed(target_dates), start=1):
-            if exist_counts.get(d_str, 0) >= 50:
+            if exist_counts.get(d_str, 0) >= 35:
                 total_skipped_days += 1
                 continue
             if progress_callback:
@@ -331,7 +321,6 @@ def fetch_tw_index_gov_broker_bundle(
     code = str(pure_code or "").strip().upper()
     if not is_tw_index_with_gov_brokers(code) or not trade_dates_tuple:
         return {}, {}
-
     n_dates = len(trade_dates_tuple)
     safe_idx = min(max(0, int(target_end_idx)), n_dates - 1)
     end_date_str = str(trade_dates_tuple[safe_idx])[:10]
@@ -355,13 +344,11 @@ def fetch_tw_index_gov_broker_bundle(
 
     valid_gov_dates = [d for d in avail_dates if d <= end_date_str]
     anchor_gov_date = valid_gov_dates[-1] if valid_gov_dates else avail_dates[-1]
-
     date_to_idx_map = {str(d)[:10]: i for i, d in enumerate(trade_dates_tuple)}
     anchor_idx = date_to_idx_map.get(anchor_gov_date, safe_idx)
 
     windows = (1, 10, 20, 60)
     day_bundle = {}
-
     for w in windows:
         s_idx = max(0, anchor_idx - w + 1)
         s_date_str = str(trade_dates_tuple[s_idx])[:10]
@@ -388,7 +375,6 @@ def fetch_tw_index_gov_broker_bundle(
                 min_d_found = td
             if td > max_d_found:
                 max_d_found = td
-
             tot_v = float(r.get("total_wan", 0.0) or 0.0)
             entry = agg_map.get(sn)
             if entry is None:
@@ -412,83 +398,77 @@ def fetch_tw_index_gov_broker_bundle(
                 "b_hncb": float(r.get("b_hncb", 0.0) or 0.0),
             }
 
-        if not agg_map:
-            continue
-
-        tot_abs = sum(abs(v["total_wan"]) for v in agg_map.values()) or 1.0
-        buy_items = sorted(
-            [v for v in agg_map.values() if v["total_wan"] > 0],
+        all_entries = list(agg_map.values())
+        buy_sorted = sorted(
+            [x for x in all_entries if x["total_wan"] > 0],
             key=lambda x: x["total_wan"],
             reverse=True
         )[:50]
-        sell_items = sorted(
-            [v for v in agg_map.values() if v["total_wan"] < 0],
+        sell_sorted = sorted(
+            [x for x in all_entries if x["total_wan"] < 0],
             key=lambda x: x["total_wan"]
         )[:50]
 
-        buy_recs = []
-        for item in buy_items:
-            nv = int(round(item["total_wan"]))
-            b_v = int(round(item["buy_sum"] if item["buy_sum"] > 0 else max(0, nv)))
-            s_v = int(round(item["sell_sum"]))
-            buy_recs.append({
-                "name": item["stock_name"],
-                "sys": "八大官股",
-                "buy": b_v,
-                "sell": s_v,
-                "net": nv,
-                "ratio": f"{(abs(nv) / tot_abs * 100.0):.1f}%",
-            })
+        tot_abs_buy = sum(x["total_wan"] for x in buy_sorted) or 1.0
+        tot_abs_sell = sum(abs(x["total_wan"]) for x in sell_sorted) or 1.0
 
-        sell_recs = []
-        for item in sell_items:
-            nv = int(round(item["total_wan"]))
-            b_v = int(round(item["buy_sum"]))
-            s_v = int(round(item["sell_sum"] if item["sell_sum"] > 0 else abs(nv)))
-            sell_recs.append({
-                "name": item["stock_name"],
+        buy_recs = [
+            {
+                "name": x["stock_name"],
                 "sys": "八大官股",
-                "buy": b_v,
-                "sell": s_v,
-                "net": nv,
-                "ratio": f"{(abs(nv) / tot_abs * 100.0):.1f}%",
-            })
+                "buy": int(round(x["buy_sum"])),
+                "sell": int(round(x["sell_sum"])),
+                "net": int(round(x["total_wan"])),
+                "ratio": f"{(x['total_wan'] / tot_abs_buy * 100.0):.1f}%",
+            }
+            for x in buy_sorted
+        ]
+        sell_recs = [
+            {
+                "name": x["stock_name"],
+                "sys": "八大官股",
+                "buy": int(round(x["buy_sum"])),
+                "sell": int(round(x["sell_sum"])),
+                "net": -int(round(abs(x["total_wan"]))),
+                "ratio": f"{(abs(x['total_wan']) / tot_abs_sell * 100.0):.1f}%",
+            }
+            for x in sell_sorted
+        ]
 
-        stock_8bank_map = {}
+        win_dates = [str(trade_dates_tuple[k])[:10] for k in range(s_idx, anchor_idx + 1)]
+        stock_8bank_series = {}
         if w in (10, 20, 60):
-            cand_stocks = []
+            target_stocks = [x["name"] for x in buy_recs] + [x["name"] for x in sell_recs]
             seen_stk = set()
-            for rec in (buy_recs + sell_recs):
-                sn = rec["name"]
-                if sn and sn not in seen_stk:
-                    seen_stk.add(sn)
-                    cand_stocks.append(sn)
-            for sn in cand_stocks:
-                stk_day_map = daily_by_stock.get(sn)
-                if not stk_day_map:
+            for sn in target_stocks:
+                if sn in seen_stk:
                     continue
-                d_list = sorted(stk_day_map.keys())
-                banks_list = []
-                for b_label, _, col_k in EIGHT_GOV_BROKERS:
-                    vals_list = [int(round(stk_day_map[dt].get(col_k, 0.0))) for dt in d_list]
-                    banks_list.append({
-                        "bank": b_label,
-                        "total_net": int(sum(vals_list)),
-                        "dates": d_list,
-                        "nets": vals_list
+                seen_stk.add(sn)
+                s_days = daily_by_stock.get(sn, {})
+                bank_series_list = []
+                for bank_label, _, col_key in EIGHT_GOV_BROKERS:
+                    nets_arr = [round(float(s_days.get(dt, {}).get(col_key, 0.0)), 1) for dt in win_dates]
+                    tot_b = round(sum(nets_arr), 1)
+                    bank_series_list.append({
+                        "bank": bank_label,
+                        "total_net": tot_b,
+                        "dates": list(win_dates),
+                        "nets": nets_arr,
                     })
-                stock_8bank_map[sn] = banks_list
+                stock_8bank_series[sn] = bank_series_list
 
-        lbl = max_d_found if w == 1 else f"{min_d_found} ~ {max_d_found}"
-        w_dict = {
-            "range_label": lbl,
+        rng_lbl = (
+            min_d_found
+            if min_d_found == max_d_found
+            else f"{min_d_found} ~ {max_d_found}"
+        )
+        day_bundle[f"w{w}"] = {
             "buy": buy_recs,
             "sell": sell_recs,
+            "range_label": rng_lbl,
+            "stock_8bank_series": stock_8bank_series,
         }
-        if stock_8bank_map:
-            w_dict["stock_8bank_series"] = stock_8bank_map
-        day_bundle[f"w{w}"] = w_dict
 
-    return day_bundle, {}
-
-## EOF ftch_gov8.py
+    if not day_bundle:
+        return {}, {}
+    return day_bundle, {anchor_gov_date: day_bundle}
