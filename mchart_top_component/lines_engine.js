@@ -1,8 +1,8 @@
-/* mchart_top_component/lines_engine.js | 版本: v202612102209 */
+/* mchart_top_component/lines_engine.js | 版本: v202612102234 */
 (function() {
   "use strict";
 
-  var LINES_ENGINE_VERSION = "202612102209";
+  var LINES_ENGINE_VERSION = "202612102234";
 
   // 同時檢查 lineType === "sr" 或 id 以 "sr_" 開頭，確保後端序列化白名單濾除自訂欄位後仍 100% 識別為水平支撐壓力線
   function isSrLine(tl) {
@@ -220,6 +220,9 @@
     return { pA: pts[0], pB: pts[pts.length - 1] };
   }
 
+  // 【修訂說明 2026-12-10 v202612102234】【修改目的與防呆防錯原因】：
+  // 1. 修改目的：於 0.618 支撐線（fib618）所選取的兩個端點（頭之最高價 idx1/y1、底之最低價 idx2/y2）處各繪製紫色圓點，清楚標示計算基準點。
+  // 2. 防呆防錯原因：透過可視視窗檢查（pt.ix >= r0 && pt.ix <= r1），僅渲染目前畫面區間內的圓點。
   function buildLineShapes(state, r0, r1, pRange) {
     var shapes = [];
     var yMin = Number(pRange[0]), yMax = Number(pRange[1]);
@@ -246,14 +249,9 @@
       });
       var spanX = Math.max(0.18, (r1 - r0) * 0.008);
       var spanY = Math.max(0.05, (yMax - yMin) * 0.015);
-      var anchorPts = [];
-      if (srFlag) {
-        anchorPts = [{ ix: tl.idx1, iy: tl.y1 }];
-      } else if (fibFlag && seg.fibStartX !== undefined) {
-        anchorPts = [{ ix: seg.fibStartX, iy: seg.fibY }];
-      } else {
-        anchorPts = [{ ix: tl.idx1, iy: tl.y1 }, { ix: tl.idx2, iy: tl.y2 }];
-      }
+      var anchorPts = srFlag
+        ? [{ ix: tl.idx1, iy: tl.y1 }]
+        : [{ ix: tl.idx1, iy: tl.y1 }, { ix: tl.idx2, iy: tl.y2 }];
       anchorPts.forEach(function(pt) {
         if (pt.ix >= r0 && pt.ix <= r1) {
           shapes.push({
@@ -433,7 +431,7 @@
     var isTrendActive = (state.drawMode === "trend");
     var isSrActive = (state.drawMode === "sr");
     var isFibActive = (state.drawMode === "fib618");
-    var verTag = state.componentVersion || LINES_ENGINE_VERSION;
+    var verTag = LINES_ENGINE_VERSION;
     var hintTxt = "";
     if (isTrendActive) {
       hintTxt = state.pendingPt
@@ -443,7 +441,7 @@
       hintTxt = '<span class="tl-hint" style="color:#1d4ed8;">請點選交易日上方(畫最高價壓力線)或下方(畫最低價支撐線)</span>';
     } else if (isFibActive) {
       hintTxt = state.pendingPt
-        ? ('<span class="tl-hint" style="color:#6d28d9;">已選第1點(' + state.pendingPt.date + " " + fmtNum(state.pendingPt.y) + ")，請點另一端高/低點試算0.618</span>")
+        ? ('<span class="tl-hint" style="color:#6d28d9;">已選第1點(' + state.pendingPt.date + " " + (state.pendingPt.kind === "high" ? "高" : "低") + fmtNum(state.pendingPt.y) + ")，請點另一端高/低點試算0.618</span>")
         : '<span class="tl-hint" style="color:#6d28d9;">請依序點選頭(最高價)與底(最低價)兩點</span>';
     } else if (state.syncStatusTxt) {
       hintTxt = '<span class="tl-sync-badge">' + state.syncStatusTxt + "</span>";
