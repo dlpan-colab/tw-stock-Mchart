@@ -3,8 +3,9 @@ app_broker_cache.py - 個股分點與大盤八大官股快取組裝模組
 (自 app.py 依邏輯職責拆分，開放歷史關注交易日補抓與顯示近 10/20/60/120/180/240 日個股分點逐日明細，
 並支援依指定基準日與交易日數逐日增補分點統計與分點日況，以及計算自資料庫首筆起算之固定基準日長期累積買賣超序列、
 固定鎖定最後交易日之指定分點近240日序列，並將分點逐日明細抓取與呈現範圍放寬至買超前10名／賣超前10名)
-版本: 202612102352
+版本: 202612110002
 """
+import gc
 import sqlite3
 import time
 import streamlit as st
@@ -21,7 +22,7 @@ from data_fetcher import (
 )
 
 MODULE_NAME = "app_broker_cache"
-MODULE_VERSION = "202612102352"
+MODULE_VERSION = "202612110002"
 
 BROKER_DAILY_WINDOWS = (10, 20, 60, 120, 180, 240)
 
@@ -226,12 +227,17 @@ def _build_custom_broker_240d_list(
     return out_list
 
 
-def _attach_gov_8bank_cum_series(storage: StockChipStorage, gov_bundle: dict, end_date_str: str) -> dict:
+def _attach_gov_8bank_cum_series(
+    storage: StockChipStorage,
+    gov_bundle: dict,
+    end_date_str: str,
+    df_all_gov_preloaded=None
+) -> dict:
     """
-    【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
-    1. 修改目的：為大盤加權（^TWII）與櫃買（^TWOII）八大官股個股之 8 家行庫序列補上自資料庫第一筆有效紀錄
-       起算至 `end_date_str` 的累積買賣超水位（`cum_nets`，單位：萬元），供前端副 Y 軸繪製固定基準日長期庫存折線。
-    2. 防呆防錯原因：直接查詢本地 `gov_index_stock_daily` 已存歷史明細，不觸發任何額外外部網站請求。
+    【修訂說明 2026-12-11 v202612110002】【修改目的與防呆防錯原因】：
+    1. 修改目的：支援接收外部已預載之 `df_all_gov_preloaded`（若未傳入才查詢資料庫），為大盤加權（^TWII）
+       與櫃買（^TWOII）八大官股個股之 8 家行庫序列補上累積買賣超水位（`cum_nets`，單位：萬元）。
+    2. 防呆防錯原因：避免在多日迴圈中重複全表掃描 SQLite 與大量配置 DataFrame 造成 Streamlit Cloud OOM。
     """
     if not isinstance(gov_bundle, dict):
         return gov_bundle
@@ -253,7 +259,11 @@ def _attach_gov_8bank_cum_series(storage: StockChipStorage, gov_bundle: dict, en
     if not needed_stocks:
         return gov_bundle
 
-    df_all_gov = storage.load_gov_index_stock_daily_range("2000-01-01", str(end_date_str)[:10])
+    end_cut = str(end_date_str)[:10]
+    if df_all_gov_preloaded is not None and not df_all_gov_preloaded.empty:
+        df_all_gov = df_all_gov_preloaded[df_all_gov_preloaded["trade_date"].astype(str).str[:10] <= end_cut]
+    else:
+        df_all_gov = storage.load_gov_index_stock_daily_range("2000-01-01", end_cut)
     if df_all_gov is None or df_all_gov.empty:
         return gov_bundle
 
@@ -338,13 +348,13 @@ def get_cached_broker_payload(
     broker_base_date: str = ""
 ) -> dict:
     """
-    【修訂說明 2026-12-10 v202612102352】【修改目的與防呆防錯原因】：
+    【修訂說明 2026-12-11 v202612110002】【修改目的與防呆防錯原因】：
     1. 修改目的：
-       - 分支 A（大盤加權 `^TWII` 與櫃買 `^TWOII`）放寬有效日期查詢視窗至 `safe_idx - 150`，並以 `_has_valid_gov_8bank_series`
-         檢核既有 `broker_range_rank` 快取；若缺少 `stock_8bank_series` 逐日明細，立即由 `gov_index_stock_daily` 重建並覆寫快取，
-         確保批次增補 140 日後切換至 `12/1` 等交易日能完整呈現 8 行庫分點日況。
+       - 分支 A（大盤加權 `^TWII` 與櫃買 `^TWOII`）採用「按需單日優先＋最近 10 日預載」策略，每次僅組裝當前選取日
+         `end_date_str`（例如 `2026-12-01`）與最近 10 日之完整 `stock_8bank_series` 並覆寫快取，徹底避免一次迴圈重建
+         140 天大包裹導致 Streamlit Cloud 記憶體超限（OOM `connection reset by peer`）。
        - 維持分支 B 個股分點日況前 10 名及頂層 `custom_broker_240d_list` 固定清單機制。
-    2. 防呆防錯原因：僅查詢本地已存之 SQLite，零額外外部網站請求。
+    2. 防呆防錯原因：每輪迴圈後執行 `gc.collect()`，且預載一次全表供 `_attach_gov_8bank_cum_series` 共用，記憶體峰值極低。
     """
     code = str(stock_id).strip().upper()
     is_gov_idx = is_tw_index_with_gov_brokers(code)
@@ -380,14 +390,23 @@ def get_cached_broker_payload(
         by_date_map = {}
         all_stored_ranks = storage.load_all_broker_range_ranks()
         for hist_date_str, hist_bundle in all_stored_ranks.items():
-            if not eff_force and hist_date_str in avail_gov_dates:
+            if not eff_force and hist_date_str in avail_gov_dates and _has_valid_gov_8bank_series(hist_bundle):
                 by_date_map[hist_date_str] = dict(hist_bundle)
 
+        # 僅優先重建「當前選取日 end_date_str」與最近 10 個有效交易日，避免單次請求重建 140 天大包裹引發 OOM
         date_to_idx = {str(d)[:10]: i for i, d in enumerate(trade_dates_tuple)}
         sorted_avail_dates = sorted(avail_gov_dates)
-        for d_avail in sorted_avail_dates:
+        recent_slice = sorted_avail_dates[-10:] if len(sorted_avail_dates) > 10 else sorted_avail_dates
+        priority_dates = []
+        if end_date_str in avail_gov_dates:
+            priority_dates.append(end_date_str)
+        for d_rec in recent_slice:
+            if d_rec not in priority_dates:
+                priority_dates.append(d_rec)
+
+        df_all_gov_pre = None
+        for d_avail in priority_dates:
             if not eff_force and d_avail in by_date_map and _has_valid_gov_8bank_series(by_date_map[d_avail]):
-                by_date_map[d_avail] = _attach_gov_8bank_cum_series(storage, by_date_map[d_avail], d_avail)
                 continue
             d_idx = date_to_idx.get(d_avail)
             if d_idx is not None:
@@ -398,9 +417,17 @@ def get_cached_broker_payload(
                     include_60d=True
                 )
                 if hist_gov_bundle:
-                    hist_gov_bundle = _attach_gov_8bank_cum_series(storage, hist_gov_bundle, d_avail)
+                    if df_all_gov_pre is None:
+                        df_all_gov_pre = storage.load_gov_index_stock_daily_range("2000-01-01", end_date_str)
+                    hist_gov_bundle = _attach_gov_8bank_cum_series(
+                        storage, hist_gov_bundle, d_avail, df_all_gov_preloaded=df_all_gov_pre
+                    )
                     by_date_map[d_avail] = hist_gov_bundle
                     storage.save_broker_range_rank(d_avail, hist_gov_bundle, sync_cloud=False)
+                gc.collect()
+        if df_all_gov_pre is not None:
+            del df_all_gov_pre
+        gc.collect()
         return {"by_date": by_date_map, "custom_broker_240d_list": []}
 
     # -----------------------------------------------------------------
@@ -776,3 +803,5 @@ def get_cached_broker_payload(
         "by_date": by_date_map,
         "custom_broker_240d_list": _build_fixed_latest_custom_240d(all_broker_daily_maps, all_broker_cum_maps),
     }
+
+# EOF
