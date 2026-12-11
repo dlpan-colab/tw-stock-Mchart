@@ -1,8 +1,7 @@
-/* mchart_top_component/lines_engine.js | 版本: v202612102247 */
+/* mchart_top_component/lines_engine.js | 版本: v202612120607 */
 (function() {
   "use strict";
-
-  var LINES_ENGINE_VERSION = "202612102247";
+  var LINES_ENGINE_VERSION = "202612120607";
 
   // 同時檢查 lineType === "sr" 或 id 以 "sr_" 開頭，確保後端序列化白名單濾除自訂欄位後仍 100% 識別為水平支撐壓力線
   function isSrLine(tl) {
@@ -16,6 +15,12 @@
     return (tl.lineType === "fib618") || (String(tl.id || "").indexOf("fib618_") === 0);
   }
 
+  // 識別自動生成之波段轉折趨勢射線（id 以 "auto_tl_" 開頭）
+  function isAutoTrendLine(tl) {
+    if (!tl) return false;
+    return String(tl.id || "").indexOf("auto_tl_") === 0;
+  }
+
   function computeFib618Params(tl) {
     var x1 = Number(tl.idx1), y1 = Number(tl.y1);
     var x2 = Number(tl.idx2), y2 = Number(tl.y2);
@@ -27,12 +32,7 @@
     // 射線起點：兩端點連線段與水平線 Y = fibY 之交點
     var t = (fibY - y1) / (y2 - y1);
     var startX = x1 + (x2 - x1) * t;
-    return {
-      highP: highP,
-      lowP: lowP,
-      fibY: fibY,
-      startX: startX
-    };
+    return { highP: highP, lowP: lowP, fibY: fibY, startX: startX };
   }
 
   function normalizeTrendLines(list) {
@@ -119,17 +119,118 @@
     var nowTs = Date.now();
     state.trendLines = normalizeTrendLines(state.trendLines);
     setLocalState(state.pureTicker, state.trendLines, true, nowTs);
-    ctx.sendComponentValue({
-      code: state.pureTicker,
-      lines: state.trendLines,
-      ts: nowTs
-    });
+    ctx.sendComponentValue({ code: state.pureTicker, lines: state.trendLines, ts: nowTs });
     state.syncStatusTxt = "☁️ 已同步雲端";
     renderToolbar(ctx);
     setTimeout(function() {
       state.syncStatusTxt = "";
       renderToolbar(ctx);
     }, 2600);
+  }
+
+  // 【修訂說明 2026-12-12 v202612120607】【修改目的與防呆防錯原因】：
+  // 1. 修改目的：自 elTop._fullLayout.annotations 提取既有 5MA 波段轉折點〔頭〕與〔底〕，依交易日次序連線建立自動趨勢射線並同步雲端。
+  // 2. 防呆防錯原因：以 idx 去重並嚴格依交易日索引升冪排序，重新點擊時自動先清除舊 auto_tl_ 線段再建立最新一組，避免疊加重複線。
+  function extractSwingTurnPoints(ctx) {
+    var elTop = ctx.elTop, state = ctx.state;
+    var anns = (elTop && elTop._fullLayout && Array.isArray(elTop._fullLayout.annotations))
+      ? elTop._fullLayout.annotations
+      : ((elTop && elTop.layout && Array.isArray(elTop.layout.annotations)) ? elTop.layout.annotations : []);
+    var headMap = {}, bottomMap = {};
+    for (var i = 0; i < anns.length; i++) {
+      var a = anns[i];
+      if (!a) continue;
+      var txt = String(a.text || "");
+      var ix = Math.round(Number(a.x));
+      if (isNaN(ix) || ix < 0 || ix >= state.totalPoints) continue;
+      if (txt.indexOf("〔頭〕") >= 0) {
+        var hi = Number(state.highs[ix]);
+        if (!isNaN(hi)) headMap[ix] = { idx: ix, y: hi, date: state.dates[ix], kind: "high" };
+      } else if (txt.indexOf("〔底〕") >= 0) {
+        var lo = Number(state.lows[ix]);
+        if (!isNaN(lo)) bottomMap[ix] = { idx: ix, y: lo, date: state.dates[ix], kind: "low" };
+      }
+    }
+    var heads = Object.keys(headMap).map(function(k) { return headMap[k]; }).sort(function(a, b) { return a.idx - b.idx; });
+    var bottoms = Object.keys(bottomMap).map(function(k) { return bottomMap[k]; }).sort(function(a, b) { return a.idx - b.idx; });
+    return { heads: heads, bottoms: bottoms };
+  }
+
+  function generateAutoTrendLines(ctx) {
+    var state = ctx.state;
+    var turns = extractSwingTurnPoints(ctx);
+    var newLines = [];
+    var baseTs = Date.now();
+    if (turns.heads.length >= 2) {
+      var h1 = turns.heads[turns.heads.length - 2];
+      var h2 = turns.heads[turns.heads.length - 1];
+      if (h1.idx < h2.idx) {
+        newLines.push({
+          id: "auto_tl_high_" + baseTs + "_1",
+          lineType: "trend",
+          idx1: h1.idx,
+          y1: h1.y,
+          d1: h1.date,
+          idx2: h2.idx,
+          y2: h2.y,
+          d2: h2.date,
+          kind: "high"
+        });
+      }
+    }
+    if (turns.bottoms.length >= 2) {
+      var b1 = turns.bottoms[turns.bottoms.length - 2];
+      var b2 = turns.bottoms[turns.bottoms.length - 1];
+      if (b1.idx < b2.idx) {
+        newLines.push({
+          id: "auto_tl_low_" + baseTs + "_2",
+          lineType: "trend",
+          idx1: b1.idx,
+          y1: b1.y,
+          d1: b1.date,
+          idx2: b2.idx,
+          y2: b2.y,
+          d2: b2.date,
+          kind: "low"
+        });
+      }
+    }
+    if (newLines.length === 0) {
+      state.syncStatusTxt = "⚠️ 波段轉折不足2點";
+      renderToolbar(ctx);
+      setTimeout(function() {
+        state.syncStatusTxt = "";
+        renderToolbar(ctx);
+      }, 2400);
+      return;
+    }
+    state.trendLines = state.trendLines.filter(function(tl) { return !isAutoTrendLine(tl); }).concat(newLines);
+    state.pendingPt = null;
+    state.drawMode = "";
+    ctx.refreshTopShapes();
+    saveAndSyncTrendLines(ctx);
+  }
+
+  function clearAutoTrendLines(ctx) {
+    var state = ctx.state;
+    var beforeLen = state.trendLines.length;
+    state.trendLines = state.trendLines.filter(function(tl) { return !isAutoTrendLine(tl); });
+    state.pendingPt = null;
+    state.drawMode = "";
+    if (state.selectedLineId && String(state.selectedLineId).indexOf("auto_tl_") === 0) {
+      state.selectedLineId = null;
+    }
+    ctx.refreshTopShapes();
+    if (state.trendLines.length !== beforeLen) {
+      saveAndSyncTrendLines(ctx);
+    } else {
+      state.syncStatusTxt = "ℹ️ 目前無自動趨勢線";
+      renderToolbar(ctx);
+      setTimeout(function() {
+        state.syncStatusTxt = "";
+        renderToolbar(ctx);
+      }, 2200);
+    }
   }
 
   // 【修訂說明 2026-12-10 v202612102247】【修改目的與防呆防錯原因】：
@@ -252,9 +353,7 @@
       });
       var spanX = Math.max(0.18, (r1 - r0) * 0.008);
       var spanY = Math.max(0.05, (yMax - yMin) * 0.015);
-      var anchorPts = srFlag
-        ? [{ ix: tl.idx1, iy: tl.y1 }]
-        : [{ ix: tl.idx1, iy: tl.y1 }, { ix: tl.idx2, iy: tl.y2 }];
+      var anchorPts = srFlag ? [{ ix: tl.idx1, iy: tl.y1 }] : [{ ix: tl.idx1, iy: tl.y1 }, { ix: tl.idx2, iy: tl.y2 }];
       anchorPts.forEach(function(pt) {
         if (pt.ix >= r0 && pt.ix <= r1) {
           shapes.push({
@@ -326,8 +425,9 @@
     ctx.refreshTopShapes();
     var srFlag = isSrLine(tl);
     var fibFlag = isFib618Line(tl);
+    var autoFlag = isAutoTrendLine(tl);
     if (ctx.modalTitleEl) {
-      ctx.modalTitleEl.textContent = srFlag ? "刪除支撐壓力線確認" : (fibFlag ? "刪除 0.618 支撐線確認" : "刪除趨勢線確認");
+      ctx.modalTitleEl.textContent = srFlag ? "刪除支撐壓力線確認" : (fibFlag ? "刪除 0.618 支撐線確認" : (autoFlag ? "刪除自動趨勢線確認" : "刪除趨勢線確認"));
     }
     if (ctx.modalDescEl) {
       if (srFlag) {
@@ -341,7 +441,8 @@
         ctx.modalDescEl.innerHTML = "確定要刪除區間高 <b>" + hValTxt + "</b> 與低 <b>" + lValTxt + "</b> 試算之 0.618 支撐線（<b>" + fibValTxt + "</b>）嗎？";
       } else {
         var kindTxt = (tl.kind === "high") ? "最高點" : "最低點";
-        ctx.modalDescEl.innerHTML = "確定要刪除「<b>" + tl.d1 + "</b> (" + fmtNum(tl.y1) + ") 至 <b>" + tl.d2 + "</b> (" + fmtNum(tl.y2) + ")」之" + kindTxt + "趨勢線嗎？";
+        var prefixTxt = autoFlag ? "自動" : "";
+        ctx.modalDescEl.innerHTML = "確定要刪除「<b>" + tl.d1 + "</b> (" + fmtNum(tl.y1) + ") 至 <b>" + tl.d2 + "</b> (" + fmtNum(tl.y2) + ")」之" + prefixTxt + kindTxt + "趨勢線嗎？";
       }
     }
     modalEl.style.display = "flex";
@@ -357,7 +458,6 @@
     var elTop = ctx.elTop, state = ctx.state;
     var xa = elTop._fullLayout.xaxis, ya = elTop._fullLayout.yaxis;
     var pL = xa._offset ?? 44, pT = ya._offset ?? 28;
-
     if (state.drawMode === "sr") {
       var idxSr = Math.round(xa.p2c(relX - pL));
       if (idxSr < 0 || idxSr >= state.totalPoints) return;
@@ -386,7 +486,6 @@
       saveAndSyncTrendLines(ctx);
       return;
     }
-
     if (state.drawMode === "trend" || state.drawMode === "fib618") {
       var isFibMode = (state.drawMode === "fib618");
       var idx = Math.round(xa.p2c(relX - pL));
@@ -423,7 +522,6 @@
       saveAndSyncTrendLines(ctx);
       return;
     }
-
     var hitLine = findHitTrendLine(ctx, relX, relY);
     if (hitLine) openDeleteModal(ctx, hitLine);
   }
@@ -434,6 +532,7 @@
     var isTrendActive = (state.drawMode === "trend");
     var isSrActive = (state.drawMode === "sr");
     var isFibActive = (state.drawMode === "fib618");
+    var hasAutoLines = state.trendLines.some(function(tl) { return isAutoTrendLine(tl); });
     var verTag = LINES_ENGINE_VERSION;
     var hintTxt = "";
     if (isTrendActive) {
@@ -450,15 +549,11 @@
       hintTxt = '<span class="tl-sync-badge">' + state.syncStatusTxt + "</span>";
     }
     tlBarEl.innerHTML =
-      '<button type="button" id="mc_btn_tl" class="tl-btn' + (isTrendActive ? " active" : "") + '">' +
-        (isTrendActive ? "✖ 取消趨勢線" : "📐 畫趨勢線") +
-      "</button>" +
-      '<button type="button" id="mc_btn_sr" class="tl-btn tl-btn-sr' + (isSrActive ? " active" : "") + '">' +
-        (isSrActive ? "✖ 取消支撐壓力" : "📏 畫支撐壓力線") +
-      "</button>" +
-      '<button type="button" id="mc_btn_fib" class="tl-btn tl-btn-fib' + (isFibActive ? " active" : "") + '">' +
-        (isFibActive ? "✖ 取消0.618" : "🔢 0.618支撐線") +
-      "</button>" +
+      '<button type="button" id="mc_btn_tl" class="tl-btn' + (isTrendActive ? " active" : "") + '">' + (isTrendActive ? "✖ 取消趨勢線" : "📐 畫趨勢線") + "</button>" +
+      '<button type="button" id="mc_btn_auto_tl" class="tl-btn' + (hasAutoLines ? " active" : "") + '">🤖 自動趨勢線</button>' +
+      '<button type="button" id="mc_btn_clear_auto_tl" class="tl-btn">🤖 取消自動趨勢線</button>' +
+      '<button type="button" id="mc_btn_sr" class="tl-btn tl-btn-sr' + (isSrActive ? " active" : "") + '">' + (isSrActive ? "✖ 取消支撐壓力" : "📏 畫支撐壓力線") + "</button>" +
+      '<button type="button" id="mc_btn_fib" class="tl-btn tl-btn-fib' + (isFibActive ? " active" : "") + '">' + (isFibActive ? "✖ 取消0.618" : "🔢 0.618支撐線") + "</button>" +
       hintTxt +
       '<span class="tl-ver-badge">v' + verTag + "</span>";
 
@@ -470,6 +565,22 @@
         state.pendingPt = null;
         ctx.refreshTopShapes();
         renderToolbar(ctx);
+        ctx.sendSetFrameHeight();
+      };
+    }
+    var btnAutoTl = document.getElementById("mc_btn_auto_tl");
+    if (btnAutoTl) {
+      btnAutoTl.onclick = function(ev) {
+        ev.stopPropagation();
+        generateAutoTrendLines(ctx);
+        ctx.sendSetFrameHeight();
+      };
+    }
+    var btnClearAutoTl = document.getElementById("mc_btn_clear_auto_tl");
+    if (btnClearAutoTl) {
+      btnClearAutoTl.onclick = function(ev) {
+        ev.stopPropagation();
+        clearAutoTrendLines(ctx);
         ctx.sendSetFrameHeight();
       };
     }
@@ -509,3 +620,4 @@
     closeDeleteModal: closeDeleteModal
   };
 })();
+// EOF lines_engine.js
