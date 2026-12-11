@@ -4,7 +4,7 @@ app_broker_cache.py - 個股分點與大盤八大官股快取組裝模組
 並支援依指定基準日與交易日數逐日增補分點統計與分點日況，以及計算自資料庫首筆起算之固定基準日長期累積買賣超序列、
 固定鎖定最後交易日之指定分點近240日序列，並將分點逐日明細抓取與呈現範圍放寬至買超前10名／賣超前10名；
 支援換股加速模式：預設僅載入最近一個有效交易日之分點日況，點擊按鈕後才按需載入歷史關注日與近240日全分點日況)
-版本: 202612120443
+版本: 202612120504
 """
 import gc
 import sqlite3
@@ -24,7 +24,7 @@ from data_fetcher import (
 )
 
 MODULE_NAME = "app_broker_cache"
-MODULE_VERSION = "202612120443"
+MODULE_VERSION = "202612120504"
 
 BROKER_DAILY_WINDOWS = (10, 20, 60, 120, 180, 240)
 
@@ -366,16 +366,14 @@ def get_cached_broker_payload(
     include_all_daily: bool = False,
 ) -> dict:
     """
-    【修訂說明 2026-12-12 v202612120443】【修改目的與防呆防錯原因】：
+    【修訂說明 2026-12-12 v202612120504】【修改目的與防呆防錯原因】：
     1. 修改目的：
-       - 新增 `include_all_daily: bool = False` 參數支援換股加速架構：
-         * `include_all_daily=False`（換股預設）：完整載入「📊 分點統計」全歷史排行榜，而「📈 分點日況」
-           **僅載入最近一個有效交易日**之分點日況（跳過全歷史 `broker_daily_trades` 掃描、跳過近 240 日全市場
-           `custom_broker_240d_list` 打包，並於回傳字典標記 `all_daily_loaded=False` 與 `latest_daily_date`）。
-         * `include_all_daily=True`（使用者於分點日況頁籤點擊按需載入按鈕後）：完整載入歷史關注日日況、
-           近 60 日統計與 `custom_broker_240d_list`（`all_daily_loaded=True`）。
+       - 換股預設模式（`include_all_daily=False`）下改呼叫 `storage.load_broker_focus_daily_series_for_dates(...)`，
+         僅讀取「最近一個有效交易日」之關注日日況序列，不再全表掃描 `broker_focus_daily_series`；
+         僅在按需載入模式（`include_all_daily=True`）才讀取全歷史日況與近 240 日全分點清單。
        - 修正原第 795 行 `storage.push_cloud_if_dirty()` 為 `_do_sync_db_push(code)` 消除 `AttributeError`。
-    2. 防呆防錯原因：換股時零全表掃描、記憶體占用極低，且預設進入「📈 分點日況」即可直接檢視最近一個有效交易日之日況圖表。
+    2. 防呆防錯原因：配合 `strg_broker_mixin.py`（`v202612120502`）之 `DatabaseError` 自動重建防呆，
+       換股時零全表掃描、記憶體占用極低，且預設進入「📈 分點日況」即可直接檢視最近一個有效交易日之日況圖表。
     """
     code = str(stock_id).strip().upper()
     is_gov_idx = is_tw_index_with_gov_brokers(code)
@@ -491,12 +489,19 @@ def get_cached_broker_payload(
     latest_valid_date_str = str(trade_dates_tuple[latest_valid_idx])[:10]
 
     date_to_idx_map = {str(d)[:10]: i for i, d in enumerate(trade_dates_tuple)}
-    all_focus_series = storage.load_all_broker_focus_daily_series()
+    all_stored_ranks = storage.load_all_broker_range_ranks()
+    # 找出資料庫中已存的最新有效分點統計日期作為預設日況錨點
+    stored_valid_dates = sorted([d for d in all_stored_ranks.keys() if d <= latest_valid_date_str])
+    default_daily_anchor_date = stored_valid_dates[-1] if stored_valid_dates else latest_valid_date_str
 
-    # 僅在「按需載入全歷史日況模式（eff_all_daily=True）」才全表讀取 broker_daily_trades
+    # 換股預設僅查詢「最近一個有效交易日」之關注日序列；按需載入模式才全表讀取
     if eff_all_daily:
+        all_focus_series = storage.load_all_broker_focus_daily_series()
         all_broker_daily_maps, all_broker_cum_maps = _load_all_broker_daily_maps(storage)
     else:
+        all_focus_series = storage.load_broker_focus_daily_series_for_dates(
+            [default_daily_anchor_date, latest_valid_date_str]
+        )
         all_broker_daily_maps, all_broker_cum_maps = {}, {}
 
     def _build_fixed_latest_custom_240d(d_maps: dict, c_maps: dict) -> list:
@@ -592,11 +597,6 @@ def get_cached_broker_payload(
             20: trade_dates_tuple[max(0, idx_pos - 20 + 1)],
             60: trade_dates_tuple[max(0, idx_pos - 60 + 1)],
         }
-
-    all_stored_ranks = storage.load_all_broker_range_ranks()
-    # 找出資料庫中已存的最新有效分點統計日期作為預設日況錨點
-    stored_valid_dates = sorted([d for d in all_stored_ranks.keys() if d <= latest_valid_date_str])
-    default_daily_anchor_date = stored_valid_dates[-1] if stored_valid_dates else latest_valid_date_str
 
     by_date_map = {}
     for hist_date_str, hist_bundle in all_stored_ranks.items():
@@ -863,9 +863,11 @@ def get_cached_broker_payload(
         storage.save_broker_range_rank(eff_date_str, merged_bundle, sync_cloud=False)
     _do_sync_db_push(code)
 
-    all_focus_series = storage.load_all_broker_focus_daily_series()
     if eff_all_daily:
+        all_focus_series = storage.load_all_broker_focus_daily_series()
         all_broker_daily_maps, all_broker_cum_maps = _load_all_broker_daily_maps(storage)
+    else:
+        all_focus_series = storage.load_broker_focus_daily_series_for_dates([eff_date_str])
     merged_bundle = attach_focus_series_to_bundle(merged_bundle, eff_date_str, allow_daily=True)
     by_date_map[eff_date_str] = merged_bundle
 
