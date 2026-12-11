@@ -1,9 +1,11 @@
 """
 app_stock_view.py - 主頁籤 2「📈 個股」介面渲染模組
-(自 app.py 依邏輯職責拆分，維持上下雙複合選單、共用主圖與五大子頁籤互動機制，並整合四鍵同列、獨立代號輸入框與官方雙向元件輕量 trend_lines.json 跨裝置雲端同步及舊資料庫自動救援對齊，修正上下雙下拉選單移除 index 與 key 並存衝突以確保點選立即切換標的並置頂，於代號輸入框旁新增「🔍 查詢」按鈕供手機點擊立即跳轉，並為「清除查詢個股紀錄」新增二次確認防誤觸機制)
-版本: 202612082122
+(自 app.py 依邏輯職責拆分，維持上下雙複合選單、共用主圖與五大子頁籤互動機制，並整合四鍵同列、獨立代號輸入框與
+官方雙向元件輕量 trend_lines.json 跨裝置雲端同步及舊資料庫自動救援對齊，修正上下雙下拉選單移除 index 與 key
+並存衝突以確保點選立即切換標的並置頂，於代號輸入框旁新增「🔍 查詢」按鈕供手機點擊立即跳轉，並為「清除查詢個股紀錄」
+新增二次確認防誤觸機制；支援換股加速架構：預設僅載入最近一個交易日之分點日況，點擊按鈕後才按需載入歷史關注日與近240日全分點日況)
+版本: 202612120446
 """
-
 import re
 import streamlit as st
 import streamlit.components.v1 as components
@@ -41,14 +43,17 @@ from ftch_vix import (
 )
 
 MODULE_NAME = "app_stock_view"
-MODULE_VERSION = "202612082122"
+MODULE_VERSION = "202612120446"
 
 
 def _apply_direct_code_query() -> bool:
     """
     【修訂說明 2026-12-07】【修改目的與防呆防錯原因】：
-    1. 修改目的：供 `st.text_input` 的 `on_change` 與右側「🔍 查詢」按鈕共用，將輸入之股票或指數代號自動轉大寫並透過 `app.resolve_ticker_code` 正規化後切換 `st.session_state.stock_id`、設 `promote_to_top = True` 置頂，並標記 `clear_direct_code_input = True` 於下一輪渲染前安全清空輸入框。
-    2. 防呆防錯原因：嚴禁於回呼內直接改寫已綁定之 `st.session_state.direct_stock_code_input`，避免觸發 `StreamlitWidgetAlreadyInstantiatedError` 導致切換標的失敗；若輸入框為空則回傳 False 不動作。
+    1. 修改目的：供 `st.text_input` 的 `on_change` 與右側「🔍 查詢」按鈕共用，將輸入之股票或指數代號自動轉大寫
+       並透過 `app.resolve_ticker_code` 正規化後切換 `st.session_state.stock_id`、設 `promote_to_top = True` 置頂，
+       並標記 `clear_direct_code_input = True` 於下一輪渲染前安全清空輸入框。
+    2. 防呆防錯原因：嚴禁於回呼內直接改寫已綁定之 `st.session_state.direct_stock_code_input`，
+       避免觸發 `StreamlitWidgetAlreadyInstantiatedError` 導致切換標的失敗；若輸入框為空則回傳 False 不動作。
     """
     raw_txt = str(st.session_state.get("direct_stock_code_input", "") or "").strip()
     if not raw_txt:
@@ -79,9 +84,11 @@ def render_stock_tab(
     get_figures_fn,
 ):
     """
-    【修訂說明 2026-12-08】【修改目的與防呆防錯原因】：
-    1. 修改目的：為「清除查詢個股紀錄」按鈕增設二次確認防誤觸機制（點擊後展開確認提示列，顯示即將刪除之個股代號與名稱，需按下「✅ 確定刪除」才執行移除，或按「✖ 取消」關閉提示）。
-    2. 防呆防錯原因：使用獨立 `st.session_state.confirm_clear_top_stock` 旗標，並於切換上下一檔或新查詢標的時自動重置，避免誤觸或跨標的殘留確認提示。
+    【修訂說明 2026-12-12 v202612120446】【修改目的與防呆防錯原因】：
+    1. 修改目的：落實換股加速架構調整：換股時預設 `include_all_daily=False`，僅載入「📊 分點統計」與「最近一個有效交易日」
+       之「📈 分點日況」；並在「📈 分點日況」子頁籤內提供按需載入按鈕，點擊後才載入歷史關注交易日明細、近 60 日統計與
+       近 240 日指定分點全歷史清單。
+    2. 防呆防錯原因：複用既有 `st.session_state.broker_60d_requests` 集合管理按需載入狀態，無需更動 `app.py` 初始化結構。
     """
     auth_st = cloud_sync.get_auth_status()
     status_icon = "🟡" if auth_st == 2 else ("🔵" if auth_st == 1 else "⚪")
@@ -90,7 +97,6 @@ def render_stock_tab(
         f"台股技術與籌碼分析 <span style='font-size:12px; color:#64748b;'>v{system_version} {status_icon}</span></div>",
         unsafe_allow_html=True,
     )
-
     history_records = load_stock_history()
     history_codes = [str(item.get("code")).strip().upper() for item in history_records if item.get("code")]
     selector_options = format_options_fn(history_records)
@@ -105,7 +111,6 @@ def render_stock_tab(
     if cur_display_label not in selector_options:
         selector_options = [cur_display_label] + selector_options
     st.session_state["top_stock_selector"] = cur_display_label
-
     index_options = [
         "主要市場指數...",
         "🇹🇼 台股加權 (^TWII)",
@@ -226,7 +231,6 @@ def render_stock_tab(
             st.session_state.confirm_clear_top_stock = False
 
     st.markdown(get_legend_html(), unsafe_allow_html=True)
-
     current_force = bool(st.session_state.force_refresh)
     active_refresh_cfg = None
     broker_force_days = 0
@@ -397,33 +401,26 @@ def render_stock_tab(
         trade_dates_tuple = tuple(trade_dates_list_all)
         end_date_label = trade_dates_tuple[safe_end_idx] if trade_dates_tuple else ""
         req_key = f"{pure_ticker}_{end_date_label}"
-        include_60d = req_key in st.session_state.broker_60d_requests
+        include_all_daily = req_key in st.session_state.broker_60d_requests
 
         if has_broker_support:
-            if not is_gov_idx:
-                if not include_60d:
-                    if st.button(
-                        f"📥 載入近 60 日分點統計與明細（基準日 {end_date_label}）",
-                        key=f"btn_load_60d_{chart_id}",
-                        use_container_width=True,
-                    ):
-                        st.session_state.broker_60d_requests.add(req_key)
-                        st.rerun()
-                else:
-                    st.caption(f"✅ 已載入近 1 / 10 / 20 / 60 日分點統計與逐日明細（基準日 {end_date_label}）")
-
             spinner_txt = (
                 "正在載入加權/櫃買八大官股買賣超統計與日況..."
                 if is_gov_idx
-                else "正在載入雲端與最新券商分點統計與逐日進出序列..."
+                else (
+                    "正在載入歷史關注日、近 60 日與近 240 日全分點日況..."
+                    if include_all_daily
+                    else "正在載入分點統計與最近交易日分點日況..."
+                )
             )
             with st.spinner(spinner_txt):
-                if not is_gov_idx and end_date_label:
+                # 僅在按下按鈕啟用全歷史日況模式（include_all_daily=True）時，才針對指定基準日補齊歷史日況序列
+                if not is_gov_idx and end_date_label and include_all_daily:
                     did_backfill_daily = ensure_focus_date_broker_daily_series(
                         pure_code=pure_ticker,
                         focus_date_str=end_date_label,
                         trade_dates_list=list(trade_dates_tuple),
-                        include_60d=include_60d,
+                        include_60d=True,
                     )
                     if did_backfill_daily:
                         get_cached_broker_payload.clear()
@@ -432,12 +429,18 @@ def render_stock_tab(
                     trade_dates_tuple=trade_dates_tuple,
                     target_end_idx=safe_end_idx,
                     force_refresh=current_force,
-                    include_60d=include_60d,
+                    include_60d=include_all_daily,
                     broker_force_days=broker_force_days,
                     broker_base_date=broker_base_date,
+                    include_all_daily=include_all_daily,
                 )
         else:
-            broker_payload = {"by_date": {}}
+            broker_payload = {
+                "by_date": {},
+                "custom_broker_240d_list": [],
+                "all_daily_loaded": False,
+                "latest_daily_date": "",
+            }
 
         with tab_broker_stats:
             broker_stats_html = get_broker_stats_tab_html(
@@ -452,6 +455,24 @@ def render_stock_tab(
             components.html(broker_stats_html, height=580, scrolling=True)
 
         with tab_broker_daily:
+            if has_broker_support:
+                latest_d_lbl = str(broker_payload.get("latest_daily_date") or end_date_label).strip()
+                if not include_all_daily:
+                    btn_lbl = (
+                        f"📥 載入歷史關注日（{end_date_label}）與近期八大官股日況"
+                        if is_gov_idx
+                        else f"📥 載入歷史關注日（{end_date_label}）、近 60 日與近 240 日指定分點日況"
+                    )
+                    if st.button(btn_lbl, key=f"btn_load_all_daily_{chart_id}", use_container_width=True):
+                        st.session_state.broker_60d_requests.add(req_key)
+                        st.rerun()
+                    st.caption(
+                        f"⚡ 換股加速模式：目前預設僅載入最近有效交易日（{latest_d_lbl}）之分點日況；點擊上方按鈕可按需載入歷史關注日與全分點明細。"
+                    )
+                else:
+                    st.caption(
+                        f"✅ 已載入歷史關注日（{end_date_label}）與完整分點日況明細"
+                    )
             broker_daily_html = get_broker_daily_tab_html(
                 df=df_res,
                 chart_id=chart_id,
@@ -478,7 +499,6 @@ def render_stock_tab(
                 if item_meta.get("supported", False)
                 and bool(st.session_state.get(f"env_vix_cb_{item_meta['key']}", False))
             ]
-
             with st.spinner("正在載入已勾選之全球 VIX 風險指數..."):
                 vix_payload = build_aligned_vix_payload(
                     dates_list=trade_dates_list_all,
@@ -562,67 +582,52 @@ def render_stock_tab(
             if (resolved_name and resolved_name != pure_ticker)
             else get_stock_chinese_name(pure_ticker)
         )
-        btm_cur_label = next(
+        btm_display_label = next(
             (opt for opt in btm_options if opt.split()[0] == pure_ticker),
             f"{pure_ticker} {btm_name_res}".strip()
             if (btm_name_res and btm_name_res != pure_ticker)
             else pure_ticker,
         )
-        if btm_cur_label not in btm_options:
-            btm_options = [btm_cur_label] + btm_options
-        st.session_state["bottom_stock_selector"] = btm_cur_label
+        if btm_display_label not in btm_options:
+            btm_options = [btm_display_label] + btm_options
+        st.session_state["btm_stock_selector"] = btm_display_label
 
-        focus_mkt = "指數" if pure_ticker.startswith("^") else "上市"
-        try:
-            raw_title_txt = str(getattr(getattr(getattr(fig_top, "layout", None), "title", None), "text", "") or "")
-            mkt_matches = re.findall(r'\((上市|上櫃|指數|海外)\)', raw_title_txt)
-            if mkt_matches:
-                focus_mkt = mkt_matches[-1]
-        except Exception:
-            pass
-
-        focus_name_display = btm_name_res if (btm_name_res and btm_name_res != pure_ticker) else pure_ticker
         st.markdown(
-            f"<div style='font-size:13.5px; font-weight:700; color:#1e3a8a; margin-bottom:6px;'>"
-            f"目前關注目標：{focus_name_display} {pure_ticker} ({focus_mkt})</div>",
+            f"<div style='font-size:12px; color:#475569; margin:4px 0 4px 0;'>"
+            f"目前關注目標：<b>{btm_display_label}</b> ｜ 可直接點選切換歷史查詢標的：</div>",
             unsafe_allow_html=True,
         )
-
-        with st.container():
-            st.markdown("<div class='stock-nav-anchor'></div>", unsafe_allow_html=True)
-            btm_prev, btm_sel, btm_next = st.columns([1, 6, 1])
-            with btm_prev:
-                if st.button("◀ 上一檔", key="btn_btm_prev", use_container_width=True):
-                    if latest_hist_codes:
-                        idx = latest_hist_codes.index(pure_ticker) if pure_ticker in latest_hist_codes else 0
-                        prev_code = latest_hist_codes[(idx - 1) % len(latest_hist_codes)]
-                        st.session_state.stock_id = prev_code
-                        st.session_state.promote_to_top = False
-                        st.session_state.confirm_clear_all = False
-                        st.session_state.confirm_clear_top_stock = False
-                        st.rerun()
-            with btm_sel:
-                st.selectbox(
-                    "關注標的",
-                    options=btm_options,
-                    key="bottom_stock_selector",
-                    on_change=on_bottom_selector_change_fn,
-                    label_visibility="collapsed",
-                )
-            with btm_next:
-                if st.button("下一檔 ▶", key="btn_btm_next", use_container_width=True):
-                    if latest_hist_codes:
-                        idx = latest_hist_codes.index(pure_ticker) if pure_ticker in latest_hist_codes else 0
-                        next_code = latest_hist_codes[(idx + 1) % len(latest_hist_codes)]
-                        st.session_state.stock_id = next_code
-                        st.session_state.promote_to_top = False
-                        st.session_state.confirm_clear_all = False
-                        st.session_state.confirm_clear_top_stock = False
-                        st.rerun()
-
-        st.markdown("<div style='height: 54px;'></div>", unsafe_allow_html=True)
+        b_col_prev, b_col_sel, b_col_next = st.columns([1.2, 4.6, 1.2])
+        with b_col_prev:
+            if st.button("◀ 上一檔", key="btn_btm_prev", use_container_width=True):
+                if latest_hist_codes:
+                    idx = latest_hist_codes.index(pure_ticker) if pure_ticker in latest_hist_codes else 0
+                    prev_code = latest_hist_codes[(idx - 1) % len(latest_hist_codes)]
+                    st.session_state.stock_id = prev_code
+                    st.session_state.promote_to_top = False
+                    st.session_state.confirm_clear_all = False
+                    st.session_state.confirm_clear_top_stock = False
+                    st.rerun()
+        with b_col_sel:
+            st.selectbox(
+                "快速切換歷史查詢標的",
+                options=btm_options,
+                key="btm_stock_selector",
+                on_change=on_bottom_selector_change_fn,
+                label_visibility="collapsed",
+            )
+        with b_col_next:
+            if st.button("下一檔 ▶", key="btn_btm_next", use_container_width=True):
+                if latest_hist_codes:
+                    idx = latest_hist_codes.index(pure_ticker) if pure_ticker in latest_hist_codes else 0
+                    next_code = latest_hist_codes[(idx + 1) % len(latest_hist_codes)]
+                    st.session_state.stock_id = next_code
+                    st.session_state.promote_to_top = False
+                    st.session_state.confirm_clear_all = False
+                    st.session_state.confirm_clear_top_stock = False
+                    st.rerun()
+        st.markdown("<div style='height:54px;'></div>", unsafe_allow_html=True)
     else:
-        st.error(f"無法取得 {st.session_state.stock_id} 的資料，請確認輸入的代號是否正確。")
+        st.warning(f"無法取得 {st.session_state.stock_id} 的股價資料，請確認代號是否正確（如 2330 或 4749）。")
 
-
-## EOF app_stock_view.py
+# EOF app_stock_view.py
