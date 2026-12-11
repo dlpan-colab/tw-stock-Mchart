@@ -1,7 +1,7 @@
-/* mchart_top_component/lines_engine.js | 版本: v202612120607 */
+/* mchart_top_component/lines_engine.js | 版本: v202612120614 */
 (function() {
   "use strict";
-  var LINES_ENGINE_VERSION = "202612120607";
+  var LINES_ENGINE_VERSION = "202612120614";
 
   // 同時檢查 lineType === "sr" 或 id 以 "sr_" 開頭，確保後端序列化白名單濾除自訂欄位後仍 100% 識別為水平支撐壓力線
   function isSrLine(tl) {
@@ -128,21 +128,41 @@
     }, 2600);
   }
 
-  // 【修訂說明 2026-12-12 v202612120607】【修改目的與防呆防錯原因】：
-  // 1. 修改目的：自 elTop._fullLayout.annotations 提取既有 5MA 波段轉折點〔頭〕與〔底〕，依交易日次序連線建立自動趨勢射線並同步雲端。
-  // 2. 防呆防錯原因：以 idx 去重並嚴格依交易日索引升冪排序，重新點擊時自動先清除舊 auto_tl_ 線段再建立最新一組，避免疊加重複線。
+  // 【修訂說明 2026-12-12 v202612120614】【修改目的與防呆防錯原因】：
+  // 1. 修改目的：建立 dateToIdx 對照表，相容 Plotly annotations 之 a.x 為日期字串（"YYYY-MM-DD"）或數字索引，
+  //    精準提取所有〔頭〕（最高價）與〔底〕（最低價）波段轉折點，依交易日次序連線建立自動趨勢射線並同步雲端。
+  // 2. 防呆防錯原因：修正先前直接用 Number("2026-12-09") 導致 NaN 被跳過而誤判「波段轉折不足2點」的問題。
   function extractSwingTurnPoints(ctx) {
     var elTop = ctx.elTop, state = ctx.state;
     var anns = (elTop && elTop._fullLayout && Array.isArray(elTop._fullLayout.annotations))
       ? elTop._fullLayout.annotations
       : ((elTop && elTop.layout && Array.isArray(elTop.layout.annotations)) ? elTop.layout.annotations : []);
+    var dateToIdx = {};
+    if (Array.isArray(state.dates)) {
+      for (var d = 0; d < state.dates.length; d++) {
+        var ds = String(state.dates[d] || "").slice(0, 10);
+        if (ds) dateToIdx[ds] = d;
+      }
+    }
     var headMap = {}, bottomMap = {};
     for (var i = 0; i < anns.length; i++) {
       var a = anns[i];
       if (!a) continue;
       var txt = String(a.text || "");
-      var ix = Math.round(Number(a.x));
-      if (isNaN(ix) || ix < 0 || ix >= state.totalPoints) continue;
+      if (txt.indexOf("〔頭〕") < 0 && txt.indexOf("〔底〕") < 0) continue;
+      var ix = -1;
+      if (typeof a.x === "number" && !isNaN(a.x)) {
+        ix = Math.round(a.x);
+      } else {
+        var rawX = String(a.x || "").trim();
+        var dKey = rawX.slice(0, 10);
+        if (Object.prototype.hasOwnProperty.call(dateToIdx, dKey)) {
+          ix = dateToIdx[dKey];
+        } else if (rawX !== "" && !isNaN(Number(rawX))) {
+          ix = Math.round(Number(rawX));
+        }
+      }
+      if (ix < 0 || ix >= state.totalPoints) continue;
       if (txt.indexOf("〔頭〕") >= 0) {
         var hi = Number(state.highs[ix]);
         if (!isNaN(hi)) headMap[ix] = { idx: ix, y: hi, date: state.dates[ix], kind: "high" };
