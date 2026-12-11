@@ -3,15 +3,15 @@ frnt_broker.py - 前端分點雙頁籤（📊 分點統計 與 📈 分點日況
 (自 frontend.py 依邏輯職責拆分，維持既有買超/賣超前10名排行榜、前10大買超/賣超分點逐日柱狀圖與雙Y軸累積折線、
 指定分點近240日自選查詢及大盤加權/櫃買八大官股個股8行庫日況交互；支援換股加速模式：預設僅載入最近一個交易日之分點日況，
 點擊上方按需載入按鈕後才完整呈現歷史關注日與近240日全分點清單)
-版本: 202612120448
+版本: 202612120451
 """
 import json
 import pandas as pd
 
 MODULE_NAME = "frnt_broker"
-MODULE_VERSION = "202612120448"
+MODULE_VERSION = "202612120451"
 
-COMMON_CSS = """
+COMMON_CSS = r"""
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #ffffff; color: #1e293b; overflow-x: hidden; width: 100%; }
@@ -36,7 +36,7 @@ COMMON_CSS = """
 </style>
 """
 
-BROKER_SHARED_CSS = COMMON_CSS + """
+BROKER_SHARED_CSS = COMMON_CSS + r"""
 <style>
   .broker-panel { font-size: 12px; color: #1e293b; padding: 2px 0; }
   .broker-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 8px; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 6px; margin-bottom: 6px; }
@@ -97,20 +97,17 @@ def get_broker_stats_tab_html(
     pure_code: str = ""
 ) -> str:
     """
-    【修訂說明 2026-12-03】【修改目的與防呆防錯原因】：
-    1. 修改目的：
-       - 於「📊 分點統計」頁籤下方新增獨立「📅 單日八大官股買賣超個股統計（僅顯示關注交易日）」區塊，
-         僅當查詢標的為加權指數（`^TWII`）或櫃買指數（`^TWOII`）時自動呈現關注交易日當日之八大官股買超／賣超前30名個股排行榜（單位：萬元），
-         不受上方近 10／20／60 日下拉選單切換影響；非大盤／櫃買指數（一般個股）嚴格不顯示此區塊。
-       - 維持上方「📊 券商分點統計（1日 / 近10日 / 近20日 / 近60日）」互動排行榜原有邏輯。
-    2. 防呆防錯原因：以 `is_gov`（僅 `^TWII` 與 `^TWOII` 為 True）精準控管渲染條件，確保一般個股頁面零改動。
+    【修訂說明 2026-12-12 v202612120451】【修改目的與防呆防錯原因】：
+    1. 修改目的：改採 Python Raw String（`r\"\"\"...\"\"\"`）並將 `escHtml` 雙引號替換改寫為 `\\x22`，
+       徹底消除內嵌 `<script>` 因 Python 字串轉義吃掉反斜線而導致 JS `SyntaxError` 停在「正在載入分點統計...」之問題。
+    2. 防呆防錯原因：維持既有「📊 券商分點統計」與大盤／櫃買「📅 單日八大官股買賣超個股統計」完整邏輯不變。
     """
     n_pts = len(df)
     end_idx = n_pts - 1 if initial_end_idx is None else initial_end_idx
     dates_list = _extract_dates_list(df)
     b_data = broker_payload if isinstance(broker_payload, dict) else {"by_date": {}}
     is_gov, unit_lbl, entity_lbl, name_col_lbl = _detect_gov_index_unit(pure_code, is_gov_index)
-    tpl = BROKER_SHARED_CSS + """
+    tpl = BROKER_SHARED_CSS + r"""
 <div class="frame-root" id="__CID___bstats_root">
   <div id="__CID___bstats_wrap" class="broker-panel">正在載入分點統計...</div>
 </div>
@@ -118,7 +115,7 @@ def get_broker_stats_tab_html(
   var dates=__DATES__,bPayload=__BROKER_JSON__,isIdx=__IS_IDX__,isGov=__IS_GOV__,unitLbl=__UNIT_LBL__,entityLbl=__ENTITY_LBL__,nameColLbl=__NAME_COL_LBL__;
   var totalPoints=dates.length,initEnd=__INIT_END__,currentFocusIdx=initEnd,currentWin='1';
   var wrapEl=document.getElementById('__CID___bstats_wrap');
-  function escHtml(s){return String(s==null?'':s).replace(/&/g,'&').replace(/</g,'<').replace(/>/g,'>').replace(/"/g,'"');}
+  function escHtml(s){return String(s==null?'':s).replace(/&/g,'&').replace(/</g,'<').replace(/>/g,'>').replace(/\x22/g,'"');}
   function fmtInt(v){var n=Number(v);if(isNaN(n))return '0';return Math.round(n).toLocaleString('en-US');}
   function pushHeight(){
     if(window.parent&&window.parent!==window){
@@ -219,22 +216,17 @@ def get_broker_daily_tab_html(
     pure_code: str = ""
 ) -> str:
     """
-    【修訂說明 2026-12-12 v202612120448】【修改目的與防呆防錯原因】：
-    1. 修改目的：配合換股加速架構調整：
-       - 換股預設（`all_daily_loaded === false`）時，最近一個有效交易日正常渲染完整分點日況圖表；
-         若使用者在 K 線圖切換至較早歷史關注交易日且該日尚未載入逐日明細，則顯示清晰提示引導點擊上方
-         「📥 載入歷史關注日...」按鈕按需載入。
-       - 指定分點查詢（近 240 日）下拉選單在 `all_daily_loaded === false` 且 `custom_broker_240d_list` 為空時，
-         顯示輕量提示引導點擊上方按需載入按鈕。
-       - 維持買超／賣超前 10 名分點逐日柱狀圖與副 Y 軸固定基準日長期累積折線、大盤 8 行庫日況圖表完整邏輯。
-    2. 防呆防錯原因：維持所有既有圖表互動、高度回報与比例尺不變。
+    【修訂說明 2026-12-12 v202612120451】【修改目的與防呆防錯原因】：
+    1. 修改目的：改採 Python Raw String（`r\"\"\"...\"\"\"`）並修正 `escHtml` 雙引號轉義，確保內嵌 JS 零語法錯誤，
+       完整支援換股加速模式（預設顯示最近有效交易日之分點日況，歷史關注日與近 240 日全分點清單由上方按鈕按需載入）。
+    2. 防呆防錯原因：維持買超／賣超前 10 名分點逐日柱狀圖與副 Y 軸固定基準日長期累積折線、大盤 8 行庫日況圖表完整邏輯。
     """
     n_pts = len(df)
     end_idx = n_pts - 1 if initial_end_idx is None else initial_end_idx
     dates_list = _extract_dates_list(df)
     b_data = broker_payload if isinstance(broker_payload, dict) else {"by_date": {}, "custom_broker_240d_list": []}
     is_gov, unit_lbl, entity_lbl, _ = _detect_gov_index_unit(pure_code, is_gov_index)
-    tpl = BROKER_SHARED_CSS + """
+    tpl = BROKER_SHARED_CSS + r"""
 <div class="frame-root" id="__CID___bdaily_root">
   <div id="__CID___bdaily_wrap" class="broker-panel">正在載入分點日況...</div>
 </div>
@@ -247,7 +239,7 @@ def get_broker_daily_tab_html(
   var allDailyLoaded=Boolean(bPayload&&bPayload.all_daily_loaded);
   var latestDailyDate=String((bPayload&&bPayload.latest_daily_date)||'');
   var fixedCustom240List=(bPayload&&Array.isArray(bPayload.custom_broker_240d_list))?bPayload.custom_broker_240d_list:[];
-  function escHtml(s){return String(s==null?'':s).replace(/&/g,'&').replace(/</g,'<').replace(/>/g,'>').replace(/"/g,'"');}
+  function escHtml(s){return String(s==null?'':s).replace(/&/g,'&').replace(/</g,'<').replace(/>/g,'>').replace(/\x22/g,'"');}
   function fmtInt(v){var n=Number(v);if(isNaN(n))return '0';return Math.round(n).toLocaleString('en-US');}
   function fmtFloat(v){var n=Number(v);if(isNaN(n))return '0';return (Math.round(n*10)/10).toLocaleString('en-US');}
   function pushHeight(){
