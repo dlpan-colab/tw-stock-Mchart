@@ -3,13 +3,13 @@ frnt_broker.py - 前端分點雙頁籤（📊 分點統計 與 📈 分點日況
 (自 frontend.py 依邏輯職責拆分，維持既有買超/賣超前10名排行榜、前10大買超/賣超分點逐日柱狀圖與雙Y軸累積折線、
 指定分點近240日自選查詢及大盤加權/櫃買八大官股個股8行庫日況交互；支援換股加速模式：預設僅載入最近一個交易日之分點日況，
 點擊上方按需載入按鈕後才完整呈現歷史關注日與近240日全分點清單)
-版本: 202612120451
+版本: 202612120509
 """
 import json
 import pandas as pd
 
 MODULE_NAME = "frnt_broker"
-MODULE_VERSION = "202612120451"
+MODULE_VERSION = "202612120509"
 
 COMMON_CSS = r"""
 <style>
@@ -97,9 +97,9 @@ def get_broker_stats_tab_html(
     pure_code: str = ""
 ) -> str:
     """
-    【修訂說明 2026-12-12 v202612120451】【修改目的與防呆防錯原因】：
-    1. 修改目的：改採 Python Raw String（`r\"\"\"...\"\"\"`）並將 `escHtml` 雙引號替換改寫為 `\\x22`，
-       徹底消除內嵌 `<script>` 因 Python 字串轉義吃掉反斜線而導致 JS `SyntaxError` 停在「正在載入分點統計...」之問題。
+    【修訂說明 2026-12-12 v202612120509】【修改目的與防呆防錯原因】：
+    1. 修改目的：消除內嵌 `<script>` 中的 `&¤tFocusIdx` 連寫字元（改以空白分隔並拆行判斷），
+       徹底防止瀏覽器在貼入 GitHub 網頁編輯器時將 `¤` 轉碼為 `¤`（`¤`）導致 JS `SyntaxError` 停在「正在載入分點統計...」。
     2. 防呆防錯原因：維持既有「📊 券商分點統計」與大盤／櫃買「📅 單日八大官股買賣超個股統計」完整邏輯不變。
     """
     n_pts = len(df)
@@ -117,22 +117,27 @@ def get_broker_stats_tab_html(
   var wrapEl=document.getElementById('__CID___bstats_wrap');
   function escHtml(s){return String(s==null?'':s).replace(/&/g,'&').replace(/</g,'<').replace(/>/g,'>').replace(/\x22/g,'"');}
   function fmtInt(v){var n=Number(v);if(isNaN(n))return '0';return Math.round(n).toLocaleString('en-US');}
+  function getFocusDateStr(idx){
+    if(idx<0)return '';
+    if(idx>=totalPoints)return '';
+    return dates[idx]||'';
+  }
   function pushHeight(){
-    if(window.parent&&window.parent!==window){
+    if(window.parent && window.parent!==window){
       var h=Math.max(360,document.body.scrollHeight+12);
       window.parent.postMessage({isStreamlitMessage:true,type:"streamlit:setFrameHeight",height:h},"*");
     }
   }
   function resolveDayData(idx){
-    var byDate=(bPayload&&bPayload.by_date)?bPayload.by_date:{};
-    var dStr=(idx>=0&&idx<totalPoints)?dates[idx]:'';
-    if(dStr&&byDate[dStr])return{date:dStr,data:byDate[dStr],exact:true};
+    var byDate=(bPayload && bPayload.by_date)?bPayload.by_date:{};
+    var dStr=getFocusDateStr(idx);
+    if(dStr && byDate[dStr])return{date:dStr,data:byDate[dStr],exact:true};
     var avail=Object.keys(byDate).sort();if(avail.length===0)return{date:dStr,data:null,exact:false};
     var best=avail[0];for(var i=0;i<avail.length;i++){if(avail[i]<=dStr)best=avail[i];else break;}
     return{date:best,data:byDate[best],exact:(best===dStr)};
   }
   function buildTableHtml(rows,isBuy){
-    if(!rows||rows.length===0)return '<div style="padding:10px;color:#64748b;text-align:center;">無資料</div>';
+    if(!rows || rows.length===0)return '<div style="padding:10px;color:#64748b;text-align:center;">無資料</div>';
     var h='<table class="broker-tbl"><thead><tr><th>#</th><th>'+escHtml(nameColLbl)+'</th><th>買進</th><th>賣出</th><th>買賣超('+escHtml(unitLbl)+')</th><th>佔比</th></tr></thead><tbody>';
     for(var i=0;i<rows.length;i++){
       var r=rows[i],netV=Number(r.net)||0,cls=isBuy?'net-buy':'net-sell';
@@ -143,8 +148,8 @@ def get_broker_stats_tab_html(
   }
   function render(){
     if(!wrapEl)return;
-    if(isIdx&&!isGov){wrapEl.innerHTML='<div class="broker-empty">ℹ️ 國際／無官股明細指數無券商分點統計資料。</div>';pushHeight();return;}
-    var focusDate=(currentFocusIdx>=0&¤tFocusIdx<totalPoints)?dates[currentFocusIdx]:'';
+    if(isIdx && !isGov){wrapEl.innerHTML='<div class="broker-empty">ℹ️ 國際／無官股明細指數無券商分點統計資料。</div>';pushHeight();return;}
+    var focusDate=getFocusDateStr(currentFocusIdx);
     var res=resolveDayData(currentFocusIdx);
     if(!res.data){
       wrapEl.innerHTML='<div class="broker-empty">尚無 <b>'+escHtml(focusDate)+'</b> 之'+escHtml(entityLbl)+'統計資料。<br>（請於「⚙️ 參數設定」執行批次增補或重新整理後檢視）</div>';
@@ -152,7 +157,7 @@ def get_broker_stats_tab_html(
     }
     var dayObj=res.data,wKey='w'+currentWin,wObj=dayObj[wKey]||dayObj['w1']||{};
     var rngTxt=wObj.range_label||res.date;
-    var noteHtml=(!res.exact&&focusDate)?' <span style="color:#b45309;font-size:11px;">(關注日 '+escHtml(focusDate)+' 尚無資料，顯示最近交易日 '+escHtml(res.date)+')</span>':'';
+    var noteHtml=(!res.exact && focusDate)?' <span style="color:#b45309;font-size:11px;">(關注日 '+escHtml(focusDate)+' 尚無資料，顯示最近交易日 '+escHtml(res.date)+')</span>':'';
     var html='<div class="broker-header"><div class="broker-title">📊 '+escHtml(entityLbl)+'統計（'+escHtml(rngTxt)+'）'+noteHtml+'</div>';
     html+='<div><label style="font-size:11.5px;color:#475569;margin-right:4px;">統計區間：</label><select id="__CID___bstats_win" class="broker-select">';
     html+='<option value="1"'+(currentWin==='1'?' selected':'')+'>1日 (當日)</option>';
@@ -164,7 +169,6 @@ def get_broker_stats_tab_html(
     html+='<div class="broker-card"><div class="broker-card-hdr-sell">🟢 賣超前 '+(isGov?'30':'10')+' 名（'+escHtml(unitLbl)+'）</div>'+buildTableHtml(wObj.sell,false)+'</div>';
     html+='</div>';
 
-    // 僅大盤加權（^TWII）與櫃買（^TWOII）於下方獨立呈現「單日八大官股買賣超個股統計（僅顯示關注交易日）」
     if(isGov){
       var d1Obj=dayObj['w1']||{};
       var d1Lbl=d1Obj.range_label||res.date;
@@ -188,7 +192,7 @@ def get_broker_stats_tab_html(
   render();
   window.addEventListener('message',function(ev){
     var msg=ev.data||{};
-    if(msg.type==='MCHART_SYNC_FOCUS'&&typeof msg.idx==='number'&&msg.idx>=0&&msg.idx<totalPoints){
+    if(msg.type==='MCHART_SYNC_FOCUS' && typeof msg.idx==='number' && msg.idx>=0 && msg.idx<totalPoints){
       if(currentFocusIdx!==msg.idx){currentFocusIdx=msg.idx;render();}
     }
   });
@@ -216,9 +220,9 @@ def get_broker_daily_tab_html(
     pure_code: str = ""
 ) -> str:
     """
-    【修訂說明 2026-12-12 v202612120451】【修改目的與防呆防錯原因】：
-    1. 修改目的：改採 Python Raw String（`r\"\"\"...\"\"\"`）並修正 `escHtml` 雙引號轉義，確保內嵌 JS 零語法錯誤，
-       完整支援換股加速模式（預設顯示最近有效交易日之分點日況，歷史關注日與近 240 日全分點清單由上方按鈕按需載入）。
+    【修訂說明 2026-12-12 v202612120509】【修改目的與防呆防錯原因】：
+    1. 修改目的：消除內嵌 `<script>` 中的 `&¤tFocusIdx` 連寫字元（改為獨立 `getFocusDateStr` 判斷），
+       防止瀏覽器貼入 GitHub 時將 `¤` 轉碼為 `¤` 造成 JS `SyntaxError` 停在「正在載入分點日況...」。
     2. 防呆防錯原因：維持買超／賣超前 10 名分點逐日柱狀圖與副 Y 軸固定基準日長期累積折線、大盤 8 行庫日況圖表完整邏輯。
     """
     n_pts = len(df)
@@ -236,36 +240,41 @@ def get_broker_daily_tab_html(
   var totalPoints=dates.length,initEnd=__INIT_END__,currentFocusIdx=initEnd,currentWin='20';
   var selectedGovStock='',selectedCustomBroker='';
   var wrapEl=document.getElementById('__CID___bdaily_wrap');
-  var allDailyLoaded=Boolean(bPayload&&bPayload.all_daily_loaded);
-  var latestDailyDate=String((bPayload&&bPayload.latest_daily_date)||'');
-  var fixedCustom240List=(bPayload&&Array.isArray(bPayload.custom_broker_240d_list))?bPayload.custom_broker_240d_list:[];
+  var allDailyLoaded=Boolean(bPayload && bPayload.all_daily_loaded);
+  var latestDailyDate=String((bPayload && bPayload.latest_daily_date)||'');
+  var fixedCustom240List=(bPayload && Array.isArray(bPayload.custom_broker_240d_list))?bPayload.custom_broker_240d_list:[];
   function escHtml(s){return String(s==null?'':s).replace(/&/g,'&').replace(/</g,'<').replace(/>/g,'>').replace(/\x22/g,'"');}
   function fmtInt(v){var n=Number(v);if(isNaN(n))return '0';return Math.round(n).toLocaleString('en-US');}
   function fmtFloat(v){var n=Number(v);if(isNaN(n))return '0';return (Math.round(n*10)/10).toLocaleString('en-US');}
+  function getFocusDateStr(idx){
+    if(idx<0)return '';
+    if(idx>=totalPoints)return '';
+    return dates[idx]||'';
+  }
   function pushHeight(){
-    if(window.parent&&window.parent!==window){
+    if(window.parent && window.parent!==window){
       var h=Math.max(420,document.body.scrollHeight+16);
       window.parent.postMessage({isStreamlitMessage:true,type:"streamlit:setFrameHeight",height:h},"*");
     }
   }
   function resolveDayData(idx){
-    var byDate=(bPayload&&bPayload.by_date)?bPayload.by_date:{};
-    var dStr=(idx>=0&&idx<totalPoints)?dates[idx]:'';
-    if(dStr&&byDate[dStr])return{date:dStr,data:byDate[dStr],exact:true};
+    var byDate=(bPayload && bPayload.by_date)?bPayload.by_date:{};
+    var dStr=getFocusDateStr(idx);
+    if(dStr && byDate[dStr])return{date:dStr,data:byDate[dStr],exact:true};
     var avail=Object.keys(byDate).sort();if(avail.length===0)return{date:dStr,data:null,exact:false};
     var best=avail[0];for(var i=0;i<avail.length;i++){if(avail[i]<=dStr)best=avail[i];else break;}
     return{date:best,data:byDate[best],exact:(best===dStr)};
   }
   function plotDualBarAndCumLine(divId,dArr,nArr,cumArr,yUnit){
     var el=document.getElementById(divId);
-    if(!el||typeof Plotly==='undefined')return;
+    if(!el || typeof Plotly==='undefined')return;
     var barColors=(nArr||[]).map(function(v){return Number(v)>=0?'#dc2626':'#16a34a';});
     var traces=[{
       type:'bar',x:dArr,y:nArr,name:'單日('+yUnit+')',
       marker:{color:barColors},yaxis:'y',
       hovertemplate:'%{x}<br>單日: %{y:,} '+yUnit+'<extra></extra>'
     }];
-    var hasCum=(Array.isArray(cumArr)&&cumArr.length===dArr.length&&cumArr.length>0);
+    var hasCum=(Array.isArray(cumArr) && cumArr.length===dArr.length && cumArr.length>0);
     if(hasCum){
       traces.push({
         type:'scatter',mode:'lines+markers',x:dArr,y:cumArr,name:'累積('+yUnit+')',
@@ -293,8 +302,8 @@ def get_broker_daily_tab_html(
   }
   function render(){
     if(!wrapEl)return;
-    if(isIdx&&!isGov){wrapEl.innerHTML='<div class="broker-empty">ℹ️ 國際／無官股明細指數無券商分點日況資料。</div>';pushHeight();return;}
-    var focusDate=(currentFocusIdx>=0&¤tFocusIdx<totalPoints)?dates[currentFocusIdx]:'';
+    if(isIdx && !isGov){wrapEl.innerHTML='<div class="broker-empty">ℹ️ 國際／無官股明細指數無券商分點日況資料。</div>';pushHeight();return;}
+    var focusDate=getFocusDateStr(currentFocusIdx);
     var res=resolveDayData(currentFocusIdx);
     if(!res.data){
       wrapEl.innerHTML='<div class="broker-empty">尚無 <b>'+escHtml(focusDate)+'</b> 之'+escHtml(entityLbl)+'日況資料。</div>';
@@ -302,15 +311,14 @@ def get_broker_daily_tab_html(
     }
     var dayObj=res.data,wKey='w'+currentWin,wObj=dayObj[wKey]||dayObj['w20']||dayObj['w10']||{};
     var rngTxt=wObj.range_label||res.date;
-    var noteHtml=(!res.exact&&focusDate)?' <span style="color:#b45309;font-size:11px;">(關注日 '+escHtml(focusDate)+' 尚無資料，顯示最近交易日 '+escHtml(res.date)+')</span>':'';
+    var noteHtml=(!res.exact && focusDate)?' <span style="color:#b45309;font-size:11px;">(關注日 '+escHtml(focusDate)+' 尚無資料，顯示最近交易日 '+escHtml(res.date)+')</span>':'';
 
-    // 大盤加權（^TWII）與櫃買（^TWOII）：顯示選定個股在「八大官股行庫」各家買賣超走勢
     if(isGov){
       var sMap=wObj.stock_8bank_series||{};
       var buyList=wObj.buy||[],sellList=wObj.sell||[];
       var optItems=[],seen={};
-      buyList.forEach(function(r){if(r&&r.name&&sMap[r.name]&&!seen[r.name]){seen[r.name]=true;optItems.push({name:r.name,net:r.net,side:'買超'});}});
-      sellList.forEach(function(r){if(r&&r.name&&sMap[r.name]&&!seen[r.name]){seen[r.name]=true;optItems.push({name:r.name,net:r.net,side:'賣超'});}});
+      buyList.forEach(function(r){if(r && r.name && sMap[r.name] && !seen[r.name]){seen[r.name]=true;optItems.push({name:r.name,net:r.net,side:'買超'});}});
+      sellList.forEach(function(r){if(r && r.name && sMap[r.name] && !seen[r.name]){seen[r.name]=true;optItems.push({name:r.name,net:r.net,side:'賣超'});}});
       Object.keys(sMap).forEach(function(k){if(!seen[k]){seen[k]=true;optItems.push({name:k,net:0,side:'明細'});}});
 
       var html='<div class="broker-header"><div class="broker-title">📈 八大官股個股日況（'+escHtml(rngTxt)+'）'+noteHtml+'</div>';
@@ -320,7 +328,7 @@ def get_broker_daily_tab_html(
       html+='<option value="20"'+(currentWin==='20'?' selected':'')+'>近 20 日</option>';
       html+='<option value="60"'+(currentWin==='60'?' selected':'')+'>近 60 日</option></select>';
       if(optItems.length>0){
-        if(!selectedGovStock||!seen[selectedGovStock])selectedGovStock=optItems[0].name;
+        if(!selectedGovStock || !seen[selectedGovStock])selectedGovStock=optItems[0].name;
         html+='<label style="font-size:11.5px;color:#475569;margin-left:4px;">選擇個股：</label><select id="__CID___gov_stk_sel" class="broker-select">';
         optItems.forEach(function(it){
           var nSign=Number(it.net)>0?'+':'';
@@ -332,7 +340,7 @@ def get_broker_daily_tab_html(
       html+='</div></div>';
 
       if(optItems.length===0){
-        if(!allDailyLoaded&&latestDailyDate&&focusDate&&focusDate!==latestDailyDate){
+        if(!allDailyLoaded && latestDailyDate && focusDate && focusDate!==latestDailyDate){
           html+='<div class="broker-empty">⚡ 目前為<b>換股加速模式</b>（預設僅載入最近有效交易日 <b>'+escHtml(latestDailyDate)+'</b> 之八大官股日況）。<br>若需檢視關注交易日 <b>'+escHtml(focusDate)+'</b> 之八大官股 8 行庫走勢，請點擊上方「<b>📥 載入歷史關注日（'+escHtml(focusDate)+'）與近期八大官股日況</b>」按鈕。</div>';
         }else{
           html+='<div class="broker-empty">尚無此區間八大官股個股逐日明細（請切換「近 10 日 / 近 20 日 / 近 60 日」或於參數設定執行批次增補）。</div>';
@@ -365,7 +373,6 @@ def get_broker_daily_tab_html(
       pushHeight();return;
     }
 
-    // 一般個股 / ETF：買超前10名 & 賣超前10名券商分點逐日買賣超柱狀圖 + 累積折線 + 頂部指定分點近240日查詢（固定鎖定最後交易日）
     var buySeries=wObj.top5_buy_series||[],sellSeries=wObj.top5_sell_series||[];
     var customList=fixedCustom240List;
 
@@ -378,7 +385,6 @@ def get_broker_daily_tab_html(
     html+='<option value="180"'+(currentWin==='180'?' selected':'')+'>近 180 日</option>';
     html+='<option value="240"'+(currentWin==='240'?' selected':'')+'>近 240 日</option></select></div></div>';
 
-    // 指定分點查詢區塊（固定鎖定最後一個交易日往回 240 個交易日，不隨滑鼠移動關注日變動）
     html+='<div class="custom-broker-box">';
     html+='<div class="custom-broker-hdr">';
     html+='<span class="custom-broker-lbl">🔍 指定分點查詢（近 240 日每日柱狀圖 ＋ 自資料庫首筆起算累積折線｜鎖定最新交易日）：</span>';
@@ -389,7 +395,7 @@ def get_broker_daily_tab_html(
         var bestBuyIdx=-1,bestBuyNet=-Infinity;
         for(var c1=0;c1<customList.length;c1++){
           var cn1=Number(customList[c1].total_net)||0;
-          if(cn1>0&&cn1>bestBuyNet){bestBuyNet=cn1;bestBuyIdx=c1;}
+          if(cn1>0 && cn1>bestBuyNet){bestBuyNet=cn1;bestBuyIdx=c1;}
         }
         selectedCustomBroker=customList[bestBuyIdx>=0?bestBuyIdx:0].name;
       }
@@ -410,15 +416,15 @@ def get_broker_daily_tab_html(
       for(var c3=0;c3<customList.length;c3++){if(customList[c3].name===selectedCustomBroker){selObj=customList[c3];break;}}
       if(selObj){
         var sTot=Number(selObj.total_net)||0,sCls=sTot>=0?'net-buy':'net-sell';
-        var sRng=(selObj.dates&&selObj.dates.length>0)?(selObj.dates[0]+' ~ '+selObj.dates[selObj.dates.length-1]):'';
+        var sRng=(selObj.dates && selObj.dates.length>0)?(selObj.dates[0]+' ~ '+selObj.dates[selObj.dates.length-1]):'';
         html+='<div class="daily-chart-box" style="margin-top:4px;"><div class="daily-chart-title"><span>📌 '+escHtml(selObj.name)+'（區間：'+escHtml(sRng)+'）</span><span class="'+sCls+'">區間合計: '+(sTot>0?'+':'')+fmtInt(sTot)+' 張</span></div><div id="__CID___custom_broker_plot" style="width:100%;height:195px;"></div></div>';
       }
     }
     html+='</div>';
 
-    if(buySeries.length===0&&sellSeries.length===0){
+    if(buySeries.length===0 && sellSeries.length===0){
       if(!allDailyLoaded){
-        var hintTarget=(latestDailyDate&&focusDate&&focusDate!==latestDailyDate)
+        var hintTarget=(latestDailyDate && focusDate && focusDate!==latestDailyDate)
           ?('目前為<b>換股加速模式</b>（預設僅載入最近有效交易日 <b>'+escHtml(latestDailyDate)+'</b> 之近 10／20 日分點日況）。<br>若需檢視歷史關注日 <b>'+escHtml(focusDate)+'</b> 或近 60～240 日明細，請點擊上方「<b>📥 載入歷史關注日（'+escHtml(focusDate)+'）、近 60 日與近 240 日指定分點日況</b>」按鈕。')
           :('目前為<b>換股加速模式</b>（預設僅載入最近交易日之近 10／20 日分點日況）。<br>若需檢視 <b>近 '+escHtml(currentWin)+' 日</b> 明細，請點擊上方「<b>📥 載入歷史關注日、近 60 日與近 240 日指定分點日況</b>」按鈕。');
         html+='<div class="broker-empty">⚡ '+hintTarget+'</div>';
@@ -477,7 +483,7 @@ def get_broker_daily_tab_html(
   render();
   window.addEventListener('message',function(ev){
     var msg=ev.data||{};
-    if(msg.type==='MCHART_SYNC_FOCUS'&&typeof msg.idx==='number'&&msg.idx>=0&&msg.idx<totalPoints){
+    if(msg.type==='MCHART_SYNC_FOCUS' && typeof msg.idx==='number' && msg.idx>=0 && msg.idx<totalPoints){
       if(currentFocusIdx!==msg.idx){currentFocusIdx=msg.idx;render();}
     }
   });
