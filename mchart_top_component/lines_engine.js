@@ -1,7 +1,7 @@
-/* mchart_top_component/lines_engine.js | 版本: v202612120621 */
+/* mchart_top_component/lines_engine.js | 版本: v202612120636 */
 (function() {
   "use strict";
-  var LINES_ENGINE_VERSION = "202612120621";
+  var LINES_ENGINE_VERSION = "202612120636";
 
   // 同時檢查 lineType === "sr" 或 id 以 "sr_" 開頭，確保後端序列化白名單濾除自訂欄位後仍 100% 識別為水平支撐壓力線
   function isSrLine(tl) {
@@ -128,10 +128,11 @@
     }, 2600);
   }
 
-  // 【修訂說明 2026-12-12 v202612120621】【修改目的與防呆防錯原因】：
-  // 1. 修改目的：主圖之〔頭〕與〔底〕係由 Plotly scatter 文字軌跡（elTop._fullData / elTop.data 之 trace.x 與 trace.text）渲染，
-  //    本函式優先掃描所有軌跡之 text 陣列並結合 dateToIdx 對照表還原交易日索引 ix，同時保留 annotations 備援掃描。
-  // 2. 防呆防錯原因：相容 Plotly 已解碼陣列（_fullData）與原始陣列（data），並以 ix 去重升冪排序。
+  // 【修訂說明 2026-12-12 v202612120636】【修改目的與防呆防錯原因】：
+  // 1. 修改目的：經實測 chart_builder.py 建立之〔頭〕/〔底〕軌跡其 tr.text 為單一字串（"<b>〔頭〕</b>" / "<b>〔底〕</b>"），
+  //    本函式同時支援 typeof tr.text === "string"（整條 tr.x 日期陣列共用）與 Array.isArray(tr.text)（逐點陣列），
+  //    並結合 dateToIdx 對照表還原交易日索引 ix，同時保留 annotations 備援掃描。
+  // 2. 防呆防錯原因：修正先前僅判斷 Array.isArray(tr.text) 導致字串型 tr.text 整條軌跡被跳過的問題。
   function extractSwingTurnPoints(ctx) {
     var elTop = ctx.elTop, state = ctx.state;
     var dateToIdx = {};
@@ -178,12 +179,20 @@
     }
     for (var t = 0; t < traces.length; t++) {
       var tr = traces[t];
-      if (!tr || !Array.isArray(tr.text) || !Array.isArray(tr.x)) continue;
-      var nLen = Math.min(tr.text.length, tr.x.length);
-      for (var k = 0; k < nLen; k++) {
-        var tStr = String(tr.text[k] == null ? "" : tr.text[k]);
-        if (tStr.indexOf("〔頭〕") < 0 && tStr.indexOf("〔底〕") < 0) continue;
-        recordTurnPoint(resolveIdxFromX(tr.x[k]), tStr);
+      if (!tr || !Array.isArray(tr.x)) continue;
+      if (typeof tr.text === "string") {
+        var singleTxt = tr.text;
+        if (singleTxt.indexOf("〔頭〕") < 0 && singleTxt.indexOf("〔底〕") < 0) continue;
+        for (var j = 0; j < tr.x.length; j++) {
+          recordTurnPoint(resolveIdxFromX(tr.x[j]), singleTxt);
+        }
+      } else if (Array.isArray(tr.text)) {
+        var nLen = Math.min(tr.text.length, tr.x.length);
+        for (var k = 0; k < nLen; k++) {
+          var tStr = String(tr.text[k] == null ? "" : tr.text[k]);
+          if (tStr.indexOf("〔頭〕") < 0 && tStr.indexOf("〔底〕") < 0) continue;
+          recordTurnPoint(resolveIdxFromX(tr.x[k]), tStr);
+        }
       }
     }
 
