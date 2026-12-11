@@ -1,15 +1,15 @@
 """
 frnt_broker.py - 前端分點雙頁籤（📊 分點統計 與 📈 分點日況）HTML/CSS/JS 渲染模組
 (自 frontend.py 依邏輯職責拆分，維持既有買超/賣超前10名排行榜、前10大買超/賣超分點逐日柱狀圖與雙Y軸累積折線、
-指定分點近240日自選查詢及大盤加權/櫃買八大官股個股8行庫日況交互；支援換股加速模式：預設僅載入最近一個交易日之分點日況，
-點擊上方按需載入按鈕後才完整呈現歷史關注日與近240日全分點清單)
-版本: 202612120509
+指定分點近240日自選查詢及大盤加權/櫃買八大官股個股8行庫日況交互；支援換股加速模式與完整交易日軸對齊補零渲染，
+確保所有前10大買賣超分點之日柱狀圖橫軸起訖日期與柱寬完全一致)
+版本: 202612120554
 """
 import json
 import pandas as pd
 
 MODULE_NAME = "frnt_broker"
-MODULE_VERSION = "202612120509"
+MODULE_VERSION = "202612120554"
 
 COMMON_CSS = r"""
 <style>
@@ -97,10 +97,9 @@ def get_broker_stats_tab_html(
     pure_code: str = ""
 ) -> str:
     """
-    【修訂說明 2026-12-12 v202612120509】【修改目的與防呆防錯原因】：
-    1. 修改目的：消除內嵌 `<script>` 中的 `&¤tFocusIdx` 連寫字元（改以空白分隔並拆行判斷），
-       徹底防止瀏覽器在貼入 GitHub 網頁編輯器時將 `¤` 轉碼為 `¤`（`¤`）導致 JS `SyntaxError` 停在「正在載入分點統計...」。
-    2. 防呆防錯原因：維持既有「📊 券商分點統計」與大盤／櫃買「📅 單日八大官股買賣超個股統計」完整邏輯不變。
+    【修訂說明 2026-12-12 v202612120554】【修改目的與防呆防錯原因】：
+    1. 修改目的：維持既有「📊 券商分點統計」與大盤／櫃買「📅 單日八大官股買賣超個股統計」完整排行榜渲染邏輯。
+    2. 防呆防錯原因：持續避免 `¤` 連寫字元以防瀏覽器貼入 GitHub 時轉碼成 `¤`。
     """
     n_pts = len(df)
     end_idx = n_pts - 1 if initial_end_idx is None else initial_end_idx
@@ -220,10 +219,11 @@ def get_broker_daily_tab_html(
     pure_code: str = ""
 ) -> str:
     """
-    【修訂說明 2026-12-12 v202612120509】【修改目的與防呆防錯原因】：
-    1. 修改目的：消除內嵌 `<script>` 中的 `&¤tFocusIdx` 連寫字元（改為獨立 `getFocusDateStr` 判斷），
-       防止瀏覽器貼入 GitHub 時將 `¤` 轉碼為 `¤` 造成 JS `SyntaxError` 停在「正在載入分點日況...」。
-    2. 防呆防錯原因：維持買超／賣超前 10 名分點逐日柱狀圖與副 Y 軸固定基準日長期累積折線、大盤 8 行庫日況圖表完整邏輯。
+    【修訂說明 2026-12-12 v202612120554】【修改目的與防呆防錯原因】：
+    1. 修改目的：新增 `getWindowTradeDates(endDateStr, winDays)` 與 `alignSeriesToWindowDates(itemObj, winDates)`，
+       將「前 10 大買超／賣超分點逐日買賣超與累積走勢」之橫軸統一對齊為完整統計區間交易日（如近 20 日固定 20 個交易日），
+       無進出之交易日自動補 `0`（累積折線則沿用前一交易日水位保持水平連續），徹底解決僅 1～2 天有交易的分點柱狀圖被 Plotly 拉成超寬突兀方塊的問題。
+    2. 防呆防錯原因：若某日僅有部分交易日資料（如未經全歷史動態重建之預存序列），仍精準保留每一筆實際進出張數並於無成交日補 `0`，不改動原始數據總和。
     """
     n_pts = len(df)
     end_idx = n_pts - 1 if initial_end_idx is None else initial_end_idx
@@ -264,6 +264,68 @@ def get_broker_daily_tab_html(
     var avail=Object.keys(byDate).sort();if(avail.length===0)return{date:dStr,data:null,exact:false};
     var best=avail[0];for(var i=0;i<avail.length;i++){if(avail[i]<=dStr)best=avail[i];else break;}
     return{date:best,data:byDate[best],exact:(best===dStr)};
+  }
+  function getWindowTradeDates(endDateStr,winDays){
+    var wNum=Math.max(1,parseInt(winDays,10)||20);
+    if(!Array.isArray(dates) || dates.length===0)return [];
+    var endPos=dates.length-1;
+    if(endDateStr){
+      for(var i=dates.length-1;i>=0;i--){
+        if(dates[i]<=endDateStr){endPos=i;break;}
+      }
+    }
+    var startPos=Math.max(0,endPos-wNum+1);
+    return dates.slice(startPos,endPos+1);
+  }
+  function alignSeriesToWindowDates(itemObj,winDates){
+    var rawDates=(itemObj && Array.isArray(itemObj.dates))?itemObj.dates:[];
+    var rawNets=(itemObj && Array.isArray(itemObj.nets))?itemObj.nets:[];
+    var rawCum=(itemObj && Array.isArray(itemObj.cum_nets))?itemObj.cum_nets:[];
+    if(!Array.isArray(winDates) || winDates.length===0){
+      return {dates:rawDates,nets:rawNets,cum_nets:rawCum};
+    }
+    if(rawDates.length===winDates.length && rawDates[0]===winDates[0] && rawDates[rawDates.length-1]===winDates[winDates.length-1]){
+      return {dates:rawDates,nets:rawNets,cum_nets:rawCum};
+    }
+    var netMap={},cumMap={};
+    var hasCum=(rawCum.length===rawDates.length && rawCum.length>0);
+    for(var i=0;i<rawDates.length;i++){
+      var dt=String(rawDates[i]||'').slice(0,10);
+      if(!dt)continue;
+      netMap[dt]=Number(rawNets[i])||0;
+      if(hasCum)cumMap[dt]=Number(rawCum[i])||0;
+    }
+    var runningCum=0;
+    if(hasCum){
+      var firstRawDt=String(rawDates[0]||'').slice(0,10);
+      var firstRawCum=Number(rawCum[0])||0;
+      var firstRawNet=Number(rawNets[0])||0;
+      runningCum=firstRawCum-firstRawNet;
+      for(var j=0;j<rawDates.length;j++){
+        var rdt=String(rawDates[j]||'').slice(0,10);
+        if(rdt && rdt<winDates[0]){
+          runningCum=Number(rawCum[j])||0;
+        }
+      }
+      if(firstRawDt && firstRawDt>=winDates[0]){
+        runningCum=firstRawCum-firstRawNet;
+      }
+    }
+    var alignedNets=[],alignedCum=[];
+    for(var k=0;k<winDates.length;k++){
+      var wdt=winDates[k];
+      var nv=Object.prototype.hasOwnProperty.call(netMap,wdt)?netMap[wdt]:0;
+      alignedNets.push(nv);
+      if(hasCum){
+        if(Object.prototype.hasOwnProperty.call(cumMap,wdt)){
+          runningCum=cumMap[wdt];
+        }else{
+          runningCum+=nv;
+        }
+        alignedCum.push(runningCum);
+      }
+    }
+    return {dates:winDates,nets:alignedNets,cum_nets:(hasCum?alignedCum:[])};
   }
   function plotDualBarAndCumLine(divId,dArr,nArr,cumArr,yUnit){
     var el=document.getElementById(divId);
@@ -375,6 +437,7 @@ def get_broker_daily_tab_html(
 
     var buySeries=wObj.top5_buy_series||[],sellSeries=wObj.top5_sell_series||[];
     var customList=fixedCustom240List;
+    var winTradeDates=getWindowTradeDates(res.date||focusDate,currentWin);
 
     var html='<div class="broker-header"><div class="broker-title">📈 前 10 大買超／賣超分點逐日買賣超與累積走勢（'+escHtml(rngTxt)+'）'+noteHtml+'</div>';
     html+='<div><label style="font-size:11.5px;color:#475569;margin-right:4px;">統計區間：</label><select id="__CID___bdaily_win" class="broker-select">';
@@ -471,12 +534,12 @@ def get_broker_daily_tab_html(
     }
 
     for(var i2=0;i2<buySeries.length;i2++){
-      var bi=buySeries[i2];
-      plotDualBarAndCumLine('__CID___bchart_buy_'+i2,bi.dates||[],bi.nets||[],bi.cum_nets||[],'張');
+      var biAligned=alignSeriesToWindowDates(buySeries[i2],winTradeDates);
+      plotDualBarAndCumLine('__CID___bchart_buy_'+i2,biAligned.dates,biAligned.nets,biAligned.cum_nets,'張');
     }
     for(var j2=0;j2<sellSeries.length;j2++){
-      var sj=sellSeries[j2];
-      plotDualBarAndCumLine('__CID___bchart_sell_'+j2,sj.dates||[],sj.nets||[],sj.cum_nets||[],'張');
+      var sjAligned=alignSeriesToWindowDates(sellSeries[j2],winTradeDates);
+      plotDualBarAndCumLine('__CID___bchart_sell_'+j2,sjAligned.dates,sjAligned.nets,sjAligned.cum_nets,'張');
     }
     pushHeight();
   }
