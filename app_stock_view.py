@@ -3,8 +3,8 @@ app_stock_view.py - 主頁籤 2「📈 個股」介面渲染模組
 (自 app.py 依邏輯職責拆分，維持上下雙複合選單、共用主圖與五大子頁籤互動機制，並整合四鍵同列、獨立代號輸入框與
 官方雙向元件輕量 trend_lines.json 跨裝置雲端同步及舊資料庫自動救援對齊，修正上下雙下拉選單移除 index 與 key
 並存衝突以確保點選立即切換標的並置頂，於代號輸入框旁新增「🔍 查詢」按鈕供手機點擊立即跳轉，並為「清除查詢個股紀錄」
-新增二次確認防誤觸機制；支援換股加速架構：預設僅載入最近一個交易日之分點日況，點擊按鈕後才按需載入歷史關注日與近240日全分點日況)
-版本: 202612120446
+新增二次確認防誤觸機制；支援換股加速架構：預設完整載入分點統計 1/10/20/60 日與最近一個交易日之分點日況，點擊按鈕後才按需載入歷史關注日與近240日全分點日況)
+版本: 202612120519
 """
 import re
 import streamlit as st
@@ -43,7 +43,7 @@ from ftch_vix import (
 )
 
 MODULE_NAME = "app_stock_view"
-MODULE_VERSION = "202612120446"
+MODULE_VERSION = "202612120519"
 
 
 def _apply_direct_code_query() -> bool:
@@ -84,10 +84,9 @@ def render_stock_tab(
     get_figures_fn,
 ):
     """
-    【修訂說明 2026-12-12 v202612120446】【修改目的與防呆防錯原因】：
-    1. 修改目的：落實換股加速架構調整：換股時預設 `include_all_daily=False`，僅載入「📊 分點統計」與「最近一個有效交易日」
-       之「📈 分點日況」；並在「📈 分點日況」子頁籤內提供按需載入按鈕，點擊後才載入歷史關注交易日明細、近 60 日統計與
-       近 240 日指定分點全歷史清單。
+    【修訂說明 2026-12-12 v202612120519】【修改目的與防呆防錯原因】：
+    1. 修改目的：將 `include_60d=True` 設為預設開啟，確保「📊 分點統計」頁籤之 1 日／近 10 日／近 20 日／近 60 日
+       四個統計區間在換股時即完整有資料、不出現「無資料」，同時維持「📈 分點日況」預設僅載入最近一個有效交易日之加速架構。
     2. 防呆防錯原因：複用既有 `st.session_state.broker_60d_requests` 集合管理按需載入狀態，無需更動 `app.py` 初始化結構。
     """
     auth_st = cloud_sync.get_auth_status()
@@ -429,7 +428,7 @@ def render_stock_tab(
                     trade_dates_tuple=trade_dates_tuple,
                     target_end_idx=safe_end_idx,
                     force_refresh=current_force,
-                    include_60d=include_all_daily,
+                    include_60d=True,
                     broker_force_days=broker_force_days,
                     broker_base_date=broker_base_date,
                     include_all_daily=include_all_daily,
