@@ -1,7 +1,7 @@
-/* mchart_top_component/lines_engine.js | 版本: v202612120614 */
+/* mchart_top_component/lines_engine.js | 版本: v202612120621 */
 (function() {
   "use strict";
-  var LINES_ENGINE_VERSION = "202612120614";
+  var LINES_ENGINE_VERSION = "202612120621";
 
   // 同時檢查 lineType === "sr" 或 id 以 "sr_" 開頭，確保後端序列化白名單濾除自訂欄位後仍 100% 識別為水平支撐壓力線
   function isSrLine(tl) {
@@ -128,15 +128,12 @@
     }, 2600);
   }
 
-  // 【修訂說明 2026-12-12 v202612120614】【修改目的與防呆防錯原因】：
-  // 1. 修改目的：建立 dateToIdx 對照表，相容 Plotly annotations 之 a.x 為日期字串（"YYYY-MM-DD"）或數字索引，
-  //    精準提取所有〔頭〕（最高價）與〔底〕（最低價）波段轉折點，依交易日次序連線建立自動趨勢射線並同步雲端。
-  // 2. 防呆防錯原因：修正先前直接用 Number("2026-12-09") 導致 NaN 被跳過而誤判「波段轉折不足2點」的問題。
+  // 【修訂說明 2026-12-12 v202612120621】【修改目的與防呆防錯原因】：
+  // 1. 修改目的：主圖之〔頭〕與〔底〕係由 Plotly scatter 文字軌跡（elTop._fullData / elTop.data 之 trace.x 與 trace.text）渲染，
+  //    本函式優先掃描所有軌跡之 text 陣列並結合 dateToIdx 對照表還原交易日索引 ix，同時保留 annotations 備援掃描。
+  // 2. 防呆防錯原因：相容 Plotly 已解碼陣列（_fullData）與原始陣列（data），並以 ix 去重升冪排序。
   function extractSwingTurnPoints(ctx) {
     var elTop = ctx.elTop, state = ctx.state;
-    var anns = (elTop && elTop._fullLayout && Array.isArray(elTop._fullLayout.annotations))
-      ? elTop._fullLayout.annotations
-      : ((elTop && elTop.layout && Array.isArray(elTop.layout.annotations)) ? elTop.layout.annotations : []);
     var dateToIdx = {};
     if (Array.isArray(state.dates)) {
       for (var d = 0; d < state.dates.length; d++) {
@@ -144,25 +141,26 @@
         if (ds) dateToIdx[ds] = d;
       }
     }
-    var headMap = {}, bottomMap = {};
-    for (var i = 0; i < anns.length; i++) {
-      var a = anns[i];
-      if (!a) continue;
-      var txt = String(a.text || "");
-      if (txt.indexOf("〔頭〕") < 0 && txt.indexOf("〔底〕") < 0) continue;
-      var ix = -1;
-      if (typeof a.x === "number" && !isNaN(a.x)) {
-        ix = Math.round(a.x);
-      } else {
-        var rawX = String(a.x || "").trim();
-        var dKey = rawX.slice(0, 10);
-        if (Object.prototype.hasOwnProperty.call(dateToIdx, dKey)) {
-          ix = dateToIdx[dKey];
-        } else if (rawX !== "" && !isNaN(Number(rawX))) {
-          ix = Math.round(Number(rawX));
-        }
+    function resolveIdxFromX(xVal) {
+      if (typeof xVal === "number" && !isNaN(xVal)) {
+        return Math.round(xVal);
       }
-      if (ix < 0 || ix >= state.totalPoints) continue;
+      var rawX = String(xVal == null ? "" : xVal).trim();
+      if (!rawX) return -1;
+      var dKey = rawX.slice(0, 10);
+      if (Object.prototype.hasOwnProperty.call(dateToIdx, dKey)) {
+        return dateToIdx[dKey];
+      }
+      var numX = Number(rawX);
+      if (!isNaN(numX)) {
+        return Math.round(numX);
+      }
+      return -1;
+    }
+
+    var headMap = {}, bottomMap = {};
+    function recordTurnPoint(ix, txt) {
+      if (ix < 0 || ix >= state.totalPoints) return;
       if (txt.indexOf("〔頭〕") >= 0) {
         var hi = Number(state.highs[ix]);
         if (!isNaN(hi)) headMap[ix] = { idx: ix, y: hi, date: state.dates[ix], kind: "high" };
@@ -171,6 +169,35 @@
         if (!isNaN(lo)) bottomMap[ix] = { idx: ix, y: lo, date: state.dates[ix], kind: "low" };
       }
     }
+
+    var traces = [];
+    if (elTop && Array.isArray(elTop._fullData) && elTop._fullData.length > 0) {
+      traces = elTop._fullData;
+    } else if (elTop && Array.isArray(elTop.data)) {
+      traces = elTop.data;
+    }
+    for (var t = 0; t < traces.length; t++) {
+      var tr = traces[t];
+      if (!tr || !Array.isArray(tr.text) || !Array.isArray(tr.x)) continue;
+      var nLen = Math.min(tr.text.length, tr.x.length);
+      for (var k = 0; k < nLen; k++) {
+        var tStr = String(tr.text[k] == null ? "" : tr.text[k]);
+        if (tStr.indexOf("〔頭〕") < 0 && tStr.indexOf("〔底〕") < 0) continue;
+        recordTurnPoint(resolveIdxFromX(tr.x[k]), tStr);
+      }
+    }
+
+    var anns = (elTop && elTop._fullLayout && Array.isArray(elTop._fullLayout.annotations))
+      ? elTop._fullLayout.annotations
+      : ((elTop && elTop.layout && Array.isArray(elTop.layout.annotations)) ? elTop.layout.annotations : []);
+    for (var i = 0; i < anns.length; i++) {
+      var a = anns[i];
+      if (!a) continue;
+      var aTxt = String(a.text == null ? "" : a.text);
+      if (aTxt.indexOf("〔頭〕") < 0 && aTxt.indexOf("〔底〕") < 0) continue;
+      recordTurnPoint(resolveIdxFromX(a.x), aTxt);
+    }
+
     var heads = Object.keys(headMap).map(function(k) { return headMap[k]; }).sort(function(a, b) { return a.idx - b.idx; });
     var bottoms = Object.keys(bottomMap).map(function(k) { return bottomMap[k]; }).sort(function(a, b) { return a.idx - b.idx; });
     return { heads: heads, bottoms: bottoms };
