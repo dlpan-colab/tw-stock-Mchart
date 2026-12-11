@@ -2,9 +2,10 @@
 app_broker_cache.py - 個股分點與大盤八大官股快取組裝模組
 (自 app.py 依邏輯職責拆分，開放歷史關注交易日補抓與顯示近 10/20/60/120/180/240 日個股分點逐日明細，
 並支援依指定基準日與交易日數逐日增補分點統計與分點日況，以及計算自資料庫首筆起算之固定基準日長期累積買賣超序列、
-固定鎖定最後交易日之指定分點近240日序列，並將分點逐日明細抓取與呈現範圍放寬至買超前10名／賣超前10名；
-支援換股加速模式：預設僅載入最近一個有效交易日之分點日況，點擊按鈕後才按需載入歷史關注日與近240日全分點日況)
-版本: 202612120532
+固定鎖定最後交易日之指定分點近240日序列（精選買超前25名與賣超前25名主力分點並依買賣超張數由大到小排序），
+並將分點逐日明細抓取與呈現範圍放寬至買超前10名／賣超前10名；
+支援換股加速模式：預設僅載入最近一個有效交易日之分點日況，點擊按鈕後才按需載入歷史關注日與近240日主力分點日況)
+版本: 202612120547
 """
 import gc
 import sqlite3
@@ -24,7 +25,7 @@ from data_fetcher import (
 )
 
 MODULE_NAME = "app_broker_cache"
-MODULE_VERSION = "202612120532"
+MODULE_VERSION = "202612120547"
 
 BROKER_DAILY_WINDOWS = (10, 20, 60, 120, 180, 240)
 
@@ -190,14 +191,15 @@ def _build_dynamic_window_top5_series(
 def _build_custom_broker_240d_list(
     win_dates_240: list,
     daily_maps: dict,
-    cum_maps: dict
+    cum_maps: dict,
+    top_side_limit: int = 25
 ) -> list:
     """
-    【修訂說明 2026-12-05】【修改目的與防呆防錯原因】：
-    1. 修改目的：固定鎖定最後一個交易日往回 240 個交易日，組裝「📈 分點日況 → 指定分點下拉選單」唯一固定清單，
-       彙整資料庫中所有在近 240 個交易日內有進出紀錄的分點，回傳各分點近 240 日逐日買賣超柱狀陣列（`nets`）
-       與自資料庫首筆起算之長期累積庫存折線（`cum_nets`）。
-    2. 防呆防錯原因：只對最後一個交易日組裝唯一一份並掛載於 payload 頂層，不隨滑鼠移動關注交易日而清空，亦不重複打包吃光記憶體。
+    【修訂說明 2026-12-12 v202612120547】【修改目的與防呆防錯原因】：
+    1. 修改目的：固定鎖定最後一個交易日往回 240 個交易日，僅篩選「近 240 日累積買超前 25 名」與
+       「近 240 日累積賣超前 25 名」（合計最多 50 大主力分點）組裝每日柱狀圖與長期累積折線，
+       並嚴格依帶正負號的買賣超張數「由大到小」排序（買超第 1 名在最上方、賣超第 1 名在最下方）。
+    2. 防呆防錯原因：避免將上百個小分點全數序列化進前端 JSON 造成體積膨脹與運算延遲，並修正原先依絕對值排序導致正負交錯的問題。
     """
     if not win_dates_240 or not daily_maps:
         return []
@@ -210,12 +212,25 @@ def _build_custom_broker_240d_list(
             if dt in win_set:
                 tot_240 += int(val)
                 has_any_in_240 = True
-        if has_any_in_240:
+        if has_any_in_240 and tot_240 != 0:
             ranked_brokers.append((b_name, tot_240))
 
-    ranked_brokers.sort(key=lambda item: (abs(item[1]), item[0]), reverse=True)
+    lim = max(1, int(top_side_limit or 25))
+    buy_top = sorted(
+        [x for x in ranked_brokers if x[1] > 0],
+        key=lambda item: (item[1], item[0]),
+        reverse=True
+    )[:lim]
+    sell_desc_all = sorted(
+        [x for x in ranked_brokers if x[1] < 0],
+        key=lambda item: (item[1], item[0]),
+        reverse=True
+    )
+    sell_top = sell_desc_all[-lim:] if len(sell_desc_all) > lim else sell_desc_all
+    selected_brokers = buy_top + sell_top
+
     out_list = []
-    for b_nm, tot_v in ranked_brokers:
+    for b_nm, tot_v in selected_brokers:
         d_map = daily_maps.get(b_nm, {})
         nets_arr = [int(d_map.get(dt, 0)) for dt in win_dates_240]
         cum_arr = _build_cum_nets_for_dates(win_dates_240, nets_arr, cum_maps.get(b_nm, {}))
@@ -366,11 +381,10 @@ def get_cached_broker_payload(
     include_all_daily: bool = False,
 ) -> dict:
     """
-    【修訂說明 2026-12-12 v202612120532】【修改目的與防呆防錯原因】：
-    1. 修改目的：將 `eff_all_daily` 修正為 `bool(include_all_daily or eff_force)`，解除與 `include_60d` 的連動綁定：
-       - 當資料庫已存有 `w60` 快照時直接讀取秒開，僅在資料庫尚無 `w60` 時才補抓 1 次 60 日區間排行並寫入資料庫；
-       - 同時維持換股加速模式（`include_all_daily=False`）僅讀取最近一個有效交易日之關注日日況序列，不掃描全表 240 日全分點明細。
-    2. 防呆防錯原因：避免 `include_60d=True` 連帶關閉換股加速模式而拖慢換股速度。
+    【修訂說明 2026-12-12 v202612120547】【修改目的與防呆防錯原因】：
+    1. 修改目的：將 `eff_all_daily` 修正為 `bool(include_all_daily or eff_force)`，解除與 `include_60d` 的連動綁定，
+       並於按需載入模式（`eff_all_daily=True`）組裝近 240 日買超前 25 名＋賣超前 25 名主力分點清單（依買賣超張數由大到小排序）。
+    2. 防呆防錯原因：資料庫已有 `w60` 時直接秒開；僅資料庫尚無 `w60` 時才補抓 1 次 60 日區間排行並寫入資料庫。
     """
     code = str(stock_id).strip().upper()
     is_gov_idx = is_tw_index_with_gov_brokers(code)
@@ -502,7 +516,7 @@ def get_cached_broker_payload(
         all_broker_daily_maps, all_broker_cum_maps = {}, {}
 
     def _build_fixed_latest_custom_240d(d_maps: dict, c_maps: dict) -> list:
-        """固定以最後一個交易日往回 240 個交易日建立唯一指定分點查詢清單"""
+        """固定以最後一個交易日往回 240 個交易日建立買超前25名＋賣超前25名主力分點查詢清單"""
         if not eff_all_daily or not trade_dates_tuple or not d_maps:
             return []
         last_pos = len(trade_dates_tuple) - 1
@@ -512,6 +526,7 @@ def get_cached_broker_payload(
             win_dates_240=win_dts_240,
             daily_maps=d_maps,
             cum_maps=c_maps,
+            top_side_limit=25,
         )
 
     def attach_focus_series_to_bundle(bundle: dict, target_date_str: str, allow_daily: bool = True) -> dict:
