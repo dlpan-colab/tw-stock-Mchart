@@ -4,7 +4,7 @@ app_broker_cache.py - 個股分點與大盤八大官股快取組裝模組
 並支援依指定基準日與交易日數逐日增補分點統計與分點日況，以及計算自資料庫首筆起算之固定基準日長期累積買賣超序列、
 固定鎖定最後交易日之指定分點近240日序列，並將分點逐日明細抓取與呈現範圍放寬至買超前10名／賣超前10名；
 支援換股加速模式：預設僅載入最近一個有效交易日之分點日況，點擊按鈕後才按需載入歷史關注日與近240日全分點日況)
-版本: 202612120504
+版本: 202612120532
 """
 import gc
 import sqlite3
@@ -24,7 +24,7 @@ from data_fetcher import (
 )
 
 MODULE_NAME = "app_broker_cache"
-MODULE_VERSION = "202612120504"
+MODULE_VERSION = "202612120532"
 
 BROKER_DAILY_WINDOWS = (10, 20, 60, 120, 180, 240)
 
@@ -366,14 +366,11 @@ def get_cached_broker_payload(
     include_all_daily: bool = False,
 ) -> dict:
     """
-    【修訂說明 2026-12-12 v202612120504】【修改目的與防呆防錯原因】：
-    1. 修改目的：
-       - 換股預設模式（`include_all_daily=False`）下改呼叫 `storage.load_broker_focus_daily_series_for_dates(...)`，
-         僅讀取「最近一個有效交易日」之關注日日況序列，不再全表掃描 `broker_focus_daily_series`；
-         僅在按需載入模式（`include_all_daily=True`）才讀取全歷史日況與近 240 日全分點清單。
-       - 修正原第 795 行 `storage.push_cloud_if_dirty()` 為 `_do_sync_db_push(code)` 消除 `AttributeError`。
-    2. 防呆防錯原因：配合 `strg_broker_mixin.py`（`v202612120502`）之 `DatabaseError` 自動重建防呆，
-       換股時零全表掃描、記憶體占用極低，且預設進入「📈 分點日況」即可直接檢視最近一個有效交易日之日況圖表。
+    【修訂說明 2026-12-12 v202612120532】【修改目的與防呆防錯原因】：
+    1. 修改目的：將 `eff_all_daily` 修正為 `bool(include_all_daily or eff_force)`，解除與 `include_60d` 的連動綁定：
+       - 當資料庫已存有 `w60` 快照時直接讀取秒開，僅在資料庫尚無 `w60` 時才補抓 1 次 60 日區間排行並寫入資料庫；
+       - 同時維持換股加速模式（`include_all_daily=False`）僅讀取最近一個有效交易日之關注日日況序列，不掃描全表 240 日全分點明細。
+    2. 防呆防錯原因：避免 `include_60d=True` 連帶關閉換股加速模式而拖慢換股速度。
     """
     code = str(stock_id).strip().upper()
     is_gov_idx = is_tw_index_with_gov_brokers(code)
@@ -391,7 +388,7 @@ def get_cached_broker_payload(
     end_date_str = trade_dates_tuple[safe_idx]
     storage = StockChipStorage(code)
     eff_force = bool(force_refresh and int(broker_force_days or 0) > 0)
-    eff_all_daily = bool(include_all_daily or include_60d or eff_force)
+    eff_all_daily = bool(include_all_daily or eff_force)
 
     # 解析「資料維護基準日」對應之交易日索引 anchor_idx
     anchor_idx = safe_idx
