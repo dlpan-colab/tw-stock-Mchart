@@ -1,7 +1,8 @@
-/* mchart_top_component/lines_engine.js | 版本: v202612120636 */
+/* mchart_top_component/lines_engine.js | 版本: v202612121124 */
 (function() {
   "use strict";
-  var LINES_ENGINE_VERSION = "202612120636";
+
+  var LINES_ENGINE_VERSION = "202612121124";
 
   // 同時檢查 lineType === "sr" 或 id 以 "sr_" 開頭，確保後端序列化白名單濾除自訂欄位後仍 100% 識別為水平支撐壓力線
   function isSrLine(tl) {
@@ -15,10 +16,23 @@
     return (tl.lineType === "fib618") || (String(tl.id || "").indexOf("fib618_") === 0);
   }
 
-  // 識別自動生成之波段轉折趨勢射線（id 以 "auto_tl_" 開頭）
-  function isAutoTrendLine(tl) {
+  // 【修訂說明 2026-12-12 v202612121124】【修改目的與防呆防錯原因】：
+  // 1. 修改目的：識別〔近期趨勢線〕（紫色與黃色共 4 條趨勢射線，id 以 "recent_tl_purple_" 或 "recent_tl_yellow_" 開頭），並相容清理舊版 "auto_tl_"。
+  // 2. 防呆防錯原因：透過 id 前綴直接編碼顏色與類型，確保雲端 trend_lines.json 白名單過濾自訂欄位後仍可跨裝置精準還原紫色與黃色，且與手動趨勢線、0.618 支撐線完全隔離。
+  function isRecentPurpleLine(tl) {
     if (!tl) return false;
-    return String(tl.id || "").indexOf("auto_tl_") === 0;
+    return String(tl.id || "").indexOf("recent_tl_purple_") === 0;
+  }
+
+  function isRecentYellowLine(tl) {
+    if (!tl) return false;
+    return String(tl.id || "").indexOf("recent_tl_yellow_") === 0;
+  }
+
+  function isRecentTrendLine(tl) {
+    if (!tl) return false;
+    var idStr = String(tl.id || "");
+    return (idStr.indexOf("recent_tl_") === 0) || (idStr.indexOf("auto_tl_") === 0);
   }
 
   function computeFib618Params(tl) {
@@ -142,6 +156,7 @@
         if (ds) dateToIdx[ds] = d;
       }
     }
+
     function resolveIdxFromX(xVal) {
       if (typeof xVal === "number" && !isNaN(xVal)) {
         return Math.round(xVal);
@@ -177,6 +192,7 @@
     } else if (elTop && Array.isArray(elTop.data)) {
       traces = elTop.data;
     }
+
     for (var t = 0; t < traces.length; t++) {
       var tr = traces[t];
       if (!tr || !Array.isArray(tr.x)) continue;
@@ -212,45 +228,96 @@
     return { heads: heads, bottoms: bottoms };
   }
 
-  function generateAutoTrendLines(ctx) {
+  // 【修訂說明 2026-12-12 v202612121124】【修改目的與防呆防錯原因】：
+  // 1. 修改目的：依議題 3 規格實作〔近期趨勢線〕：
+  //    (a) 先清除前次建立的近期趨勢線（不影響手動趨勢線、支撐壓力線與 0.618 支撐線）；
+  //    (b) 最近第 1、2 個〔頭〕及最近第 1、2 個〔底〕各連成一條紫色趨勢射線（共 2 條）；
+  //    (c) 最近第 2、3 個〔頭〕及最近第 2、3 個〔底〕各連成一條黃色趨勢射線（共 2 條，合計 4 條射線）。
+  // 2. 防呆防錯原因：當頭或底僅有 2 個轉折點時仍可先繪出第 1、2 個轉折之紫色射線，不因缺少第 3 個轉折點而整批失敗。
+  function generateRecentTrendLines(ctx) {
     var state = ctx.state;
     var turns = extractSwingTurnPoints(ctx);
     var newLines = [];
     var baseTs = Date.now();
-    if (turns.heads.length >= 2) {
-      var h1 = turns.heads[turns.heads.length - 2];
-      var h2 = turns.heads[turns.heads.length - 1];
-      if (h1.idx < h2.idx) {
+    var hLen = turns.heads.length;
+    var bLen = turns.bottoms.length;
+
+    // 1. 最近第 1、2 個〔頭〕 -> 紫色趨勢射線
+    if (hLen >= 2) {
+      var hPrev1 = turns.heads[hLen - 2];
+      var hLast1 = turns.heads[hLen - 1];
+      if (hPrev1.idx < hLast1.idx) {
         newLines.push({
-          id: "auto_tl_high_" + baseTs + "_1",
+          id: "recent_tl_purple_high_" + baseTs + "_1",
           lineType: "trend",
-          idx1: h1.idx,
-          y1: h1.y,
-          d1: h1.date,
-          idx2: h2.idx,
-          y2: h2.y,
-          d2: h2.date,
+          idx1: hPrev1.idx,
+          y1: hPrev1.y,
+          d1: hPrev1.date,
+          idx2: hLast1.idx,
+          y2: hLast1.y,
+          d2: hLast1.date,
           kind: "high"
         });
       }
     }
-    if (turns.bottoms.length >= 2) {
-      var b1 = turns.bottoms[turns.bottoms.length - 2];
-      var b2 = turns.bottoms[turns.bottoms.length - 1];
-      if (b1.idx < b2.idx) {
+
+    // 2. 最近第 1、2 個〔底〕 -> 紫色趨勢射線
+    if (bLen >= 2) {
+      var bPrev1 = turns.bottoms[bLen - 2];
+      var bLast1 = turns.bottoms[bLen - 1];
+      if (bPrev1.idx < bLast1.idx) {
         newLines.push({
-          id: "auto_tl_low_" + baseTs + "_2",
+          id: "recent_tl_purple_low_" + baseTs + "_2",
           lineType: "trend",
-          idx1: b1.idx,
-          y1: b1.y,
-          d1: b1.date,
-          idx2: b2.idx,
-          y2: b2.y,
-          d2: b2.date,
+          idx1: bPrev1.idx,
+          y1: bPrev1.y,
+          d1: bPrev1.date,
+          idx2: bLast1.idx,
+          y2: bLast1.y,
+          d2: bLast1.date,
           kind: "low"
         });
       }
     }
+
+    // 3. 最近第 2、3 個〔頭〕 -> 黃色趨勢射線
+    if (hLen >= 3) {
+      var hPrev2 = turns.heads[hLen - 3];
+      var hLast2 = turns.heads[hLen - 2];
+      if (hPrev2.idx < hLast2.idx) {
+        newLines.push({
+          id: "recent_tl_yellow_high_" + baseTs + "_3",
+          lineType: "trend",
+          idx1: hPrev2.idx,
+          y1: hPrev2.y,
+          d1: hPrev2.date,
+          idx2: hLast2.idx,
+          y2: hLast2.y,
+          d2: hLast2.date,
+          kind: "high"
+        });
+      }
+    }
+
+    // 4. 最近第 2、3 個〔底〕 -> 黃色趨勢射線
+    if (bLen >= 3) {
+      var bPrev2 = turns.bottoms[bLen - 3];
+      var bLast2 = turns.bottoms[bLen - 2];
+      if (bPrev2.idx < bLast2.idx) {
+        newLines.push({
+          id: "recent_tl_yellow_low_" + baseTs + "_4",
+          lineType: "trend",
+          idx1: bPrev2.idx,
+          y1: bPrev2.y,
+          d1: bPrev2.date,
+          idx2: bLast2.idx,
+          y2: bLast2.y,
+          d2: bLast2.date,
+          kind: "low"
+        });
+      }
+    }
+
     if (newLines.length === 0) {
       state.syncStatusTxt = "⚠️ 波段轉折不足2點";
       renderToolbar(ctx);
@@ -260,27 +327,31 @@
       }, 2400);
       return;
     }
-    state.trendLines = state.trendLines.filter(function(tl) { return !isAutoTrendLine(tl); }).concat(newLines);
+
+    state.trendLines = state.trendLines.filter(function(tl) { return !isRecentTrendLine(tl); }).concat(newLines);
     state.pendingPt = null;
     state.drawMode = "";
     ctx.refreshTopShapes();
     saveAndSyncTrendLines(ctx);
   }
 
-  function clearAutoTrendLines(ctx) {
+  // 【修訂說明 2026-12-12 v202612121124】【修改目的與防呆防錯原因】：
+  // 1. 修改目的：實作〔取消近期趨勢線〕，一次清除所有黃色與紫色近期趨勢線（不影響手動趨勢線、水平支撐壓力線與 0.618 支撐線）。
+  // 2. 防呆防錯原因：僅過濾 isRecentTrendLine(tl)（即 recent_tl_* 與舊版 auto_tl_*），其餘線段完整保留並同步雲端。
+  function clearRecentTrendLines(ctx) {
     var state = ctx.state;
     var beforeLen = state.trendLines.length;
-    state.trendLines = state.trendLines.filter(function(tl) { return !isAutoTrendLine(tl); });
+    state.trendLines = state.trendLines.filter(function(tl) { return !isRecentTrendLine(tl); });
     state.pendingPt = null;
     state.drawMode = "";
-    if (state.selectedLineId && String(state.selectedLineId).indexOf("auto_tl_") === 0) {
+    if (state.selectedLineId && (String(state.selectedLineId).indexOf("recent_tl_") === 0 || String(state.selectedLineId).indexOf("auto_tl_") === 0)) {
       state.selectedLineId = null;
     }
     ctx.refreshTopShapes();
     if (state.trendLines.length !== beforeLen) {
       saveAndSyncTrendLines(ctx);
     } else {
-      state.syncStatusTxt = "ℹ️ 目前無自動趨勢線";
+      state.syncStatusTxt = "ℹ️ 目前無近期趨勢線";
       renderToolbar(ctx);
       setTimeout(function() {
         state.syncStatusTxt = "";
@@ -333,6 +404,7 @@
     var x2 = (srFlag && state.totalPoints > 0) ? (state.totalPoints - 1) : Number(tl.idx2);
     var y2 = srFlag ? y1 : Number(tl.y2);
     if (isNaN(x1) || isNaN(x2)) return null;
+
     if (srFlag) {
       if (y1 < yMin - 1e-9 || y1 > yMax + 1e-9) return null;
       var sx0 = Math.max(r0, x1);
@@ -340,6 +412,7 @@
       if (sx1 < sx0 - 1e-9) return null;
       return { pA: { x: sx0, y: y1 }, pB: { x: sx1, y: y1 } };
     }
+
     if (fibFlag) {
       var fp = computeFib618Params(tl);
       if (!fp) return null;
@@ -350,14 +423,17 @@
       if (fx1 < fx0 - 1e-9) return null;
       return { pA: { x: fx0, y: fp.fibY }, pB: { x: fx1, y: fp.fibY }, fibStartX: fp.startX, fibY: fp.fibY };
     }
+
     if (x1 === x2) return null;
     var m = (y2 - y1) / (x2 - x1);
     var xStart = (x1 <= x2) ? x1 : x2;
     var yStart = (x1 <= x2) ? y1 : y2;
     var xEnd = (state.totalPoints > 0) ? Math.max(xStart, state.totalPoints - 1) : Math.max(x1, x2);
+
     var visX0 = Math.max(r0, xStart);
     var visX1 = Math.min(r1, xEnd);
     if (visX1 < visX0 - 1e-9) return null;
+
     var pts = [];
     function addUnique(px, py) {
       for (var k = 0; k < pts.length; k++) {
@@ -365,38 +441,46 @@
       }
       pts.push({ x: px, y: py });
     }
+
     var yAtVis0 = yStart + m * (visX0 - xStart);
     if (yAtVis0 >= yMin - 1e-9 && yAtVis0 <= yMax + 1e-9) addUnique(visX0, Math.max(yMin, Math.min(yMax, yAtVis0)));
     var yAtVis1 = yStart + m * (visX1 - xStart);
     if (yAtVis1 >= yMin - 1e-9 && yAtVis1 <= yMax + 1e-9) addUnique(visX1, Math.max(yMin, Math.min(yMax, yAtVis1)));
+
     if (Math.abs(m) > 1e-12) {
       var xAtYMin = xStart + (yMin - yStart) / m;
       if (xAtYMin >= visX0 - 1e-9 && xAtYMin <= visX1 + 1e-9) addUnique(Math.max(visX0, Math.min(visX1, xAtYMin)), yMin);
       var xAtYMax = xStart + (yMax - yStart) / m;
       if (xAtYMax >= visX0 - 1e-9 && xAtYMax <= visX1 + 1e-9) addUnique(Math.max(visX0, Math.min(visX1, xAtYMax)), yMax);
     }
+
     if (pts.length < 2) return null;
     pts.sort(function(a, b) { return a.x - b.x; });
     return { pA: pts[0], pB: pts[pts.length - 1] };
   }
 
-  // 【修訂說明 2026-12-10 v202612102234】【修改目的與防呆防錯原因】：
-  // 1. 修改目的：於 0.618 支撐線（fib618）所選取的兩個端點（頭之最高價 idx1/y1、底之最低價 idx2/y2）處各繪製紫色圓點，清楚標示計算基準點。
-  // 2. 防呆防錯原因：透過可視視窗檢查（pt.ix >= r0 && pt.ix <= r1），僅渲染目前畫面區間內的圓點。
+  // 【修訂說明 2026-12-12 v202612121124】【修改目的與防呆防錯原因】：
+  // 1. 修改目的：為〔近期趨勢線〕著色：最近第 1、2 個頭/底射線渲染為紫色（#9333ea），最近第 2、3 個頭/底射線渲染為黃色（#eab308），端點圓點同步著色。
+  // 2. 防呆防錯原因：將點擊選取高亮顏色調整為亮青色（#06b6d4），避免選取黃色近期趨勢線時發生同色混淆。
   function buildLineShapes(state, r0, r1, pRange) {
     var shapes = [];
     var yMin = Number(pRange[0]), yMax = Number(pRange[1]);
+
     for (var i = 0; i < state.trendLines.length; i++) {
       var tl = state.trendLines[i];
       var srFlag = isSrLine(tl);
       var fibFlag = isFib618Line(tl);
+      var recPurpleFlag = isRecentPurpleLine(tl);
+      var recYellowFlag = isRecentYellowLine(tl);
       var seg = computeClippedLineSegment(state, tl, r0, r1, yMin, yMax);
       if (!seg) continue;
+
       var isSel = (state.selectedLineId && tl.id === state.selectedLineId);
-      var baseCol = srFlag ? "#2563eb" : (fibFlag ? "#7c3aed" : "#0f172a");
-      var lineCol = isSel ? "#f59e0b" : baseCol;
+      var baseCol = srFlag ? "#2563eb" : (fibFlag ? "#7c3aed" : (recPurpleFlag ? "#9333ea" : (recYellowFlag ? "#eab308" : "#0f172a")));
+      var lineCol = isSel ? "#06b6d4" : baseCol;
       var lineW = srFlag ? (isSel ? 4.0 : 3.0) : (fibFlag ? (isSel ? 3.5 : 2.5) : (isSel ? 3.0 : 2.0));
       var lineDash = fibFlag ? "dash" : "solid";
+
       shapes.push({
         type: "line",
         xref: "x",
@@ -407,6 +491,7 @@
         y1: seg.pB.y,
         line: { color: lineCol, width: lineW, dash: lineDash }
       });
+
       var spanX = Math.max(0.18, (r1 - r0) * 0.008);
       var spanY = Math.max(0.05, (yMax - yMin) * 0.015);
       var anchorPts = srFlag ? [{ ix: tl.idx1, iy: tl.y1 }] : [{ ix: tl.idx1, iy: tl.y1 }, { ix: tl.idx2, iy: tl.y2 }];
@@ -426,6 +511,7 @@
         }
       });
     }
+
     if (state.pendingPt && state.pendingPt.idx >= r0 && state.pendingPt.idx <= r1) {
       var spanX2 = Math.max(0.22, (r1 - r0) * 0.01);
       var spanY2 = Math.max(0.06, (yMax - yMin) * 0.018);
@@ -461,6 +547,7 @@
     if (!xa || !ya || typeof xa.c2p !== "function" || typeof ya.c2p !== "function") return null;
     var pL = xa._offset ?? 44, pT = ya._offset ?? 28;
     var vb = ctx.calcBounds(state.currentR0, state.currentR1);
+
     var bestLine = null, bestDist = 11;
     for (var i = 0; i < state.trendLines.length; i++) {
       var tl = state.trendLines[i];
@@ -479,11 +566,14 @@
     if (!tl || !modalEl) return;
     state.selectedLineId = tl.id;
     ctx.refreshTopShapes();
+
     var srFlag = isSrLine(tl);
     var fibFlag = isFib618Line(tl);
-    var autoFlag = isAutoTrendLine(tl);
+    var recFlag = isRecentTrendLine(tl);
+    var recColorTxt = isRecentPurpleLine(tl) ? "紫色近期" : (isRecentYellowLine(tl) ? "黃色近期" : (recFlag ? "近期" : ""));
+
     if (ctx.modalTitleEl) {
-      ctx.modalTitleEl.textContent = srFlag ? "刪除支撐壓力線確認" : (fibFlag ? "刪除 0.618 支撐線確認" : (autoFlag ? "刪除自動趨勢線確認" : "刪除趨勢線確認"));
+      ctx.modalTitleEl.textContent = srFlag ? "刪除支撐壓力線確認" : (fibFlag ? "刪除 0.618 支撐線確認" : (recFlag ? "刪除近期趨勢線確認" : "刪除趨勢線確認"));
     }
     if (ctx.modalDescEl) {
       if (srFlag) {
@@ -497,8 +587,7 @@
         ctx.modalDescEl.innerHTML = "確定要刪除區間高 <b>" + hValTxt + "</b> 與低 <b>" + lValTxt + "</b> 試算之 0.618 支撐線（<b>" + fibValTxt + "</b>）嗎？";
       } else {
         var kindTxt = (tl.kind === "high") ? "最高點" : "最低點";
-        var prefixTxt = autoFlag ? "自動" : "";
-        ctx.modalDescEl.innerHTML = "確定要刪除「<b>" + tl.d1 + "</b> (" + fmtNum(tl.y1) + ") 至 <b>" + tl.d2 + "</b> (" + fmtNum(tl.y2) + ")」之" + prefixTxt + kindTxt + "趨勢線嗎？";
+        ctx.modalDescEl.innerHTML = "確定要刪除「<b>" + tl.d1 + "</b> (" + fmtNum(tl.y1) + ") 至 <b>" + tl.d2 + "</b> (" + fmtNum(tl.y2) + ")」之" + recColorTxt + kindTxt + "趨勢線嗎？";
       }
     }
     modalEl.style.display = "flex";
@@ -514,6 +603,7 @@
     var elTop = ctx.elTop, state = ctx.state;
     var xa = elTop._fullLayout.xaxis, ya = elTop._fullLayout.yaxis;
     var pL = xa._offset ?? 44, pT = ya._offset ?? 28;
+
     if (state.drawMode === "sr") {
       var idxSr = Math.round(xa.p2c(relX - pL));
       if (idxSr < 0 || idxSr >= state.totalPoints) return;
@@ -525,6 +615,7 @@
       var srY = isAbove ? hiSr : loSr;
       var srKind = isAbove ? "high" : "low";
       var lastIdx = Math.max(idxSr, state.totalPoints - 1);
+
       state.trendLines.push({
         id: "sr_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
         lineType: "sr",
@@ -542,6 +633,7 @@
       saveAndSyncTrendLines(ctx);
       return;
     }
+
     if (state.drawMode === "trend" || state.drawMode === "fib618") {
       var isFibMode = (state.drawMode === "fib618");
       var idx = Math.round(xa.p2c(relX - pL));
@@ -552,15 +644,18 @@
       var chooseHigh = Math.abs(clickPrice - hi) <= Math.abs(clickPrice - lo);
       var snapY = chooseHigh ? hi : lo;
       var snapKind = chooseHigh ? "high" : "low";
+
       if (!state.pendingPt || state.pendingPt.idx === idx) {
         state.pendingPt = { idx: idx, y: snapY, kind: snapKind, date: state.dates[idx] };
         ctx.refreshTopShapes();
         renderToolbar(ctx);
         return;
       }
+
       if (isFibMode && Math.abs(snapY - state.pendingPt.y) < 1e-9) {
         return;
       }
+
       state.trendLines.push({
         id: (isFibMode ? "fib618_" : "tl_") + Date.now() + "_" + Math.floor(Math.random() * 1000),
         lineType: isFibMode ? "fib618" : "trend",
@@ -578,6 +673,7 @@
       saveAndSyncTrendLines(ctx);
       return;
     }
+
     var hitLine = findHitTrendLine(ctx, relX, relY);
     if (hitLine) openDeleteModal(ctx, hitLine);
   }
@@ -588,8 +684,9 @@
     var isTrendActive = (state.drawMode === "trend");
     var isSrActive = (state.drawMode === "sr");
     var isFibActive = (state.drawMode === "fib618");
-    var hasAutoLines = state.trendLines.some(function(tl) { return isAutoTrendLine(tl); });
+    var hasRecentLines = state.trendLines.some(function(tl) { return isRecentTrendLine(tl); });
     var verTag = LINES_ENGINE_VERSION;
+
     var hintTxt = "";
     if (isTrendActive) {
       hintTxt = state.pendingPt
@@ -604,10 +701,11 @@
     } else if (state.syncStatusTxt) {
       hintTxt = '<span class="tl-sync-badge">' + state.syncStatusTxt + "</span>";
     }
+
     tlBarEl.innerHTML =
       '<button type="button" id="mc_btn_tl" class="tl-btn' + (isTrendActive ? " active" : "") + '">' + (isTrendActive ? "✖ 取消趨勢線" : "📐 畫趨勢線") + "</button>" +
-      '<button type="button" id="mc_btn_auto_tl" class="tl-btn' + (hasAutoLines ? " active" : "") + '">🤖 自動趨勢線</button>' +
-      '<button type="button" id="mc_btn_clear_auto_tl" class="tl-btn">🤖 取消自動趨勢線</button>' +
+      '<button type="button" id="mc_btn_recent_tl" class="tl-btn' + (hasRecentLines ? " active" : "") + '">〔近期趨勢線〕</button>' +
+      '<button type="button" id="mc_btn_clear_recent_tl" class="tl-btn">〔取消近期趨勢線〕</button>' +
       '<button type="button" id="mc_btn_sr" class="tl-btn tl-btn-sr' + (isSrActive ? " active" : "") + '">' + (isSrActive ? "✖ 取消支撐壓力" : "📏 畫支撐壓力線") + "</button>" +
       '<button type="button" id="mc_btn_fib" class="tl-btn tl-btn-fib' + (isFibActive ? " active" : "") + '">' + (isFibActive ? "✖ 取消0.618" : "🔢 0.618支撐線") + "</button>" +
       hintTxt +
@@ -624,22 +722,25 @@
         ctx.sendSetFrameHeight();
       };
     }
-    var btnAutoTl = document.getElementById("mc_btn_auto_tl");
-    if (btnAutoTl) {
-      btnAutoTl.onclick = function(ev) {
+
+    var btnRecentTl = document.getElementById("mc_btn_recent_tl");
+    if (btnRecentTl) {
+      btnRecentTl.onclick = function(ev) {
         ev.stopPropagation();
-        generateAutoTrendLines(ctx);
+        generateRecentTrendLines(ctx);
         ctx.sendSetFrameHeight();
       };
     }
-    var btnClearAutoTl = document.getElementById("mc_btn_clear_auto_tl");
-    if (btnClearAutoTl) {
-      btnClearAutoTl.onclick = function(ev) {
+
+    var btnClearRecentTl = document.getElementById("mc_btn_clear_recent_tl");
+    if (btnClearRecentTl) {
+      btnClearRecentTl.onclick = function(ev) {
         ev.stopPropagation();
-        clearAutoTrendLines(ctx);
+        clearRecentTrendLines(ctx);
         ctx.sendSetFrameHeight();
       };
     }
+
     var btnSr = document.getElementById("mc_btn_sr");
     if (btnSr) {
       btnSr.onclick = function(ev) {
@@ -651,6 +752,7 @@
         ctx.sendSetFrameHeight();
       };
     }
+
     var btnFib = document.getElementById("mc_btn_fib");
     if (btnFib) {
       btnFib.onclick = function(ev) {
@@ -662,6 +764,7 @@
         ctx.sendSetFrameHeight();
       };
     }
+
     ctx.sendSetFrameHeight();
   }
 
