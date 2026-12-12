@@ -1,8 +1,8 @@
-/* mchart_top_component/lines_engine.js | 版本: v202612121311 */
+/* mchart_top_component/lines_engine.js | 版本: v202612121326 */
 (function() {
   "use strict";
 
-  var LINES_ENGINE_VERSION = "202612121311";
+  var LINES_ENGINE_VERSION = "202612121326";
 
   // 同時檢查 lineType === "sr" 或 id 以 "sr_" 開頭，確保後端序列化白名單濾除自訂欄位後仍 100% 識別為水平支撐壓力線
   function isSrLine(tl) {
@@ -35,9 +35,9 @@
     return (idStr.indexOf("recent_tl_") === 0) || (idStr.indexOf("auto_tl_") === 0);
   }
 
-  // 【修訂說明 2026-12-12 v202612121311】【修改目的與防呆防錯原因】：
-  // 1. 修改目的：識別〔中期趨勢線〕（id 以 "mid_tl_" 開頭之橘紅色趨勢射線）。
-  // 2. 防呆防錯原因：透過 id 前綴編碼類型，確保雲端 trend_lines.json 白名單過濾自訂欄位後仍可跨裝置精準還原橘紅色，且與近期趨勢線、手動趨勢線完全隔離。
+  // 【修訂說明 2026-12-12 v202612121326】【修改目的與防呆防錯原因】：
+  // 1. 修改目的：識別〔中期趨勢線〕（id 以 "mid_tl_" 開頭之冷色系深青綠色 #0d9488 趨勢射線）。
+  // 2. 防呆防錯原因：透過 id 前綴編碼類型，確保雲端 trend_lines.json 白名單過濾自訂欄位後仍可跨裝置精準還原冷色系深青綠色，且與人工黑色趨勢線、近期黃/紫色趨勢線完全隔離。
   function isMidTrendLine(tl) {
     if (!tl) return false;
     return String(tl.id || "").indexOf("mid_tl_") === 0;
@@ -398,38 +398,39 @@
     }
   }
 
-  // 【修訂說明 2026-12-12 v202612121311】【修改目的與防呆防錯原因】：
-  // 1. 修改目的：實作〔中期趨勢線〕：
+  // 【修訂說明 2026-12-12 v202612121326】【修改目的與防呆防錯原因】：
+  // 1. 修改目的：依時間由新到舊（序號小到大 1, 2, 3, ...）重新排序轉折點，允許中期趨勢的第 1 點（〔底1〕/〔頭1〕）與近期趨勢的第 3 點重疊（idx = 2）：
   //    (a) 先清除前次建立的中期趨勢線（不影響近期趨勢線、手動趨勢線、水平支撐壓力線與 0.618 支撐線）；
-  //    (b) 〔底〕：排除近 3 個〔底〕，從 i = bLen - 4 往舊滑動檢視連續三點 (〔底1〕= bottoms[i-2], 〔底2〕= bottoms[i-1], 〔底3〕= bottoms[i])，
-  //        找到最近一組符合 (底1.y < 底2.y && 底2.y > 底3.y) 或 (底1.y > 底2.y && 底2.y < 底3.y) 時，連接 (〔底2〕, 〔底3〕) 畫出橘紅色射線；
-  //    (c) 〔頭〕：排除近 3 個〔頭〕，從 j = hLen - 4 往舊滑動檢視連續三點 (〔頭1〕= heads[j-2], 〔頭2〕= heads[j-1], 〔頭3〕= heads[j])，
-  //        找到最近一組符合 (頭1.y < 頭2.y && 頭2.y > 頭3.y) 或 (頭1.y > 頭2.y && 頭2.y < 頭3.y) 時，連接 (〔頭2〕, 〔頭3〕) 畫出橘紅色射線。
-  // 2. 防呆防錯原因：當頭或底的歷史轉折點不足 6 個（bLen < 6 或 hLen < 6）或找不到符合價格轉折條件的組合時，安全跳過該側並提示，不影響已存在的其他線段。
+  //    (b) 〔底〕：將 bottoms 反轉為由新到舊 bottomsDesc（0 為最新、1 為次新、2 為近第 3 個），從 idx = 2 起往更舊方向滑動檢視連續三點
+  //        (〔底1〕= bottomsDesc[idx], 〔底2〕= bottomsDesc[idx+1], 〔底3〕= bottomsDesc[idx+2])，
+  //        找到最近一組符合 (底1.y < 底2.y && 底2.y > 底3.y) 或 (底1.y > 底2.y && 底2.y < 底3.y) 時，由 (〔底3〕, 〔底2〕) 畫出冷色系深青綠色射線；
+  //    (c) 〔頭〕：比照相同規則反轉為由新到舊 headsDesc，從 idx = 2 起往更舊方向滑動檢視連續三點 (〔頭1〕, 〔頭2〕, 〔頭3〕)，
+  //        找到最近一組符合價格轉折條件時，由 (〔頭3〕, 〔頭2〕) 畫出冷色系深青綠色射線。
+  // 2. 防呆防錯原因：當頭或底的歷史轉折點不足 5 個（length < 5）或找不到符合價格轉折條件的組合時，安全跳過該側並提示，不影響已存在的其他線段。
   function generateMidTrendLines(ctx) {
     var state = ctx.state;
     var turns = extractSwingTurnPoints(ctx);
     var newLines = [];
     var baseTs = Date.now();
-    var bLen = turns.bottoms.length;
-    var hLen = turns.heads.length;
+    var bottomsDesc = turns.bottoms.slice().reverse();
+    var headsDesc = turns.heads.slice().reverse();
 
-    // 1. 〔底〕中期趨勢射線（扣除近 3 個〔底〕後，由新往舊搜尋最近一組價格轉折三點）
-    for (var i = bLen - 4; i >= 2; i--) {
-      var b1 = turns.bottoms[i - 2];
-      var b2 = turns.bottoms[i - 1];
-      var b3 = turns.bottoms[i];
+    // 1. 〔底〕中期趨勢射線（序號由新到舊 1, 2, 3...；idx=2 即近期趨勢第 3 個〔底〕作為〔底1〕，往更舊搜尋）
+    for (var i = 2; i + 2 < bottomsDesc.length; i++) {
+      var b1 = bottomsDesc[i];
+      var b2 = bottomsDesc[i + 1];
+      var b3 = bottomsDesc[i + 2];
       if ((b1.y < b2.y && b2.y > b3.y) || (b1.y > b2.y && b2.y < b3.y)) {
-        if (b2.idx < b3.idx) {
+        if (b3.idx < b2.idx) {
           newLines.push({
             id: "mid_tl_low_" + baseTs + "_1",
             lineType: "trend",
-            idx1: b2.idx,
-            y1: b2.y,
-            d1: b2.date,
-            idx2: b3.idx,
-            y2: b3.y,
-            d2: b3.date,
+            idx1: b3.idx,
+            y1: b3.y,
+            d1: b3.date,
+            idx2: b2.idx,
+            y2: b2.y,
+            d2: b2.date,
             kind: "low"
           });
         }
@@ -437,22 +438,22 @@
       }
     }
 
-    // 2. 〔頭〕中期趨勢射線（扣除近 3 個〔頭〕後，由新往舊搜尋最近一組價格轉折三點）
-    for (var j = hLen - 4; j >= 2; j--) {
-      var h1 = turns.heads[j - 2];
-      var h2 = turns.heads[j - 1];
-      var h3 = turns.heads[j];
+    // 2. 〔頭〕中期趨勢射線（序號由新到舊 1, 2, 3...；idx=2 即近期趨勢第 3 個〔頭〕作為〔頭1〕，往更舊搜尋）
+    for (var j = 2; j + 2 < headsDesc.length; j++) {
+      var h1 = headsDesc[j];
+      var h2 = headsDesc[j + 1];
+      var h3 = headsDesc[j + 2];
       if ((h1.y < h2.y && h2.y > h3.y) || (h1.y > h2.y && h2.y < h3.y)) {
-        if (h2.idx < h3.idx) {
+        if (h3.idx < h2.idx) {
           newLines.push({
             id: "mid_tl_high_" + baseTs + "_2",
             lineType: "trend",
-            idx1: h2.idx,
-            y1: h2.y,
-            d1: h2.date,
-            idx2: h3.idx,
-            y2: h3.y,
-            d2: h3.date,
+            idx1: h3.idx,
+            y1: h3.y,
+            d1: h3.date,
+            idx2: h2.idx,
+            y2: h2.y,
+            d2: h2.date,
             kind: "high"
           });
         }
@@ -461,7 +462,7 @@
     }
 
     if (newLines.length === 0) {
-      state.syncStatusTxt = "⚠️ 近3轉折前無符合之中期轉折";
+      state.syncStatusTxt = "⚠️ 近期第3轉折起無符合之中期轉折";
       renderToolbar(ctx);
       setTimeout(function() {
         state.syncStatusTxt = "";
@@ -602,9 +603,9 @@
     return { pA: pts[0], pB: pts[pts.length - 1] };
   }
 
-  // 【修訂說明 2026-12-12 v202612121311】【修改目的與防呆防錯原因】：
-  // 1. 修改目的：為〔中期趨勢線〕著色橘紅色（#ea580c），並保持端點圓點與 resolveLineIndices(state, tl) 交易日期索引同步。
-  // 2. 防呆防錯原因：橘紅色與紫色（近期1-2）、黃色（近期2-3）、藍色（支撐壓力）、亮青色（選取高亮）皆有明確色差，不混色。
+  // 【修訂說明 2026-12-12 v202612121326】【修改目的與防呆防錯原因】：
+  // 1. 修改目的：保留黑色（#0f172a）專供人工手繪趨勢線使用，將〔中期趨勢線〕改為冷色系深青綠色（#0d9488），避免與近期黃色趨勢線（#eab308）色系接近。
+  // 2. 防呆防錯原因：冷色系深青綠色（#0d9488）與黃色（#eab308）、紫色（#9333ea）、藍色（#2563eb）、黑色（#0f172a）及亮青色（#06b6d4）皆有明確色差，不混色。
   function buildLineShapes(state, r0, r1, pRange) {
     var shapes = [];
     var yMin = Number(pRange[0]), yMax = Number(pRange[1]);
@@ -621,7 +622,7 @@
 
       var resolved = resolveLineIndices(state, tl);
       var isSel = (state.selectedLineId && tl.id === state.selectedLineId);
-      var baseCol = srFlag ? "#2563eb" : (fibFlag ? "#7c3aed" : (recPurpleFlag ? "#9333ea" : (recYellowFlag ? "#eab308" : (midFlag ? "#ea580c" : "#0f172a"))));
+      var baseCol = srFlag ? "#2563eb" : (fibFlag ? "#7c3aed" : (recPurpleFlag ? "#9333ea" : (recYellowFlag ? "#eab308" : (midFlag ? "#0d9488" : "#0f172a"))));
       var lineCol = isSel ? "#06b6d4" : baseCol;
       var lineW = srFlag ? (isSel ? 4.0 : 3.0) : (fibFlag ? (isSel ? 3.5 : 2.5) : (isSel ? 3.0 : 2.0));
       var lineDash = fibFlag ? "dash" : "solid";
