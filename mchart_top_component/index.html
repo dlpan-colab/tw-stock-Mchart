@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- mchart_top_component/index.html | 版本: v202612121337 -->
+<!-- mchart_top_component/index.html | 版本: v202612121345 -->
 <html lang="zh-Hant">
 <head>
   <meta charset="utf-8" />
@@ -26,8 +26,9 @@
       </div>
     </div>
   </div>
-  <!-- 【修訂說明 2026-12-12 v202612121337】【修改目的與防呆防錯原因】：更新 lines_engine.js 版本參數為 v=202612121337，確保前端載入最新〔中期趨勢線〕（修正為 (4,3) 連線及深靛藍色 #3730a3 虛線），避免瀏覽器快取舊檔。 -->
-  <script src="./lines_engine.js?v=202612121337"></script>
+  <!-- 【修訂說明 2026-12-12 v202612121345】【修改目的與防呆防錯原因】：載入拆檔後之 auto_trend_lines.js?v=202612121345 並同步更新 lines_engine.js?v=202612121345，確保近期與中期自動趨勢線模組正確掛載。 -->
+  <script src="./auto_trend_lines.js?v=202612121345"></script>
+  <script src="./lines_engine.js?v=202612121345"></script>
   <script src="./chart_main.js?v=202612102211"></script>
 </body>
 </html>
