@@ -1,8 +1,8 @@
-/* mchart_top_component/lines_engine.js | 版本: v202612121124 */
+/* mchart_top_component/lines_engine.js | 版本: v202612121150 */
 (function() {
   "use strict";
 
-  var LINES_ENGINE_VERSION = "202612121124";
+  var LINES_ENGINE_VERSION = "202612121150";
 
   // 同時檢查 lineType === "sr" 或 id 以 "sr_" 開頭，確保後端序列化白名單濾除自訂欄位後仍 100% 識別為水平支撐壓力線
   function isSrLine(tl) {
@@ -35,9 +35,45 @@
     return (idStr.indexOf("recent_tl_") === 0) || (idStr.indexOf("auto_tl_") === 0);
   }
 
-  function computeFib618Params(tl) {
-    var x1 = Number(tl.idx1), y1 = Number(tl.y1);
-    var x2 = Number(tl.idx2), y2 = Number(tl.y2);
+  // 【修訂說明 2026-12-12 v202612121150】【修改目的與防呆防錯原因】：
+  // 1. 修改目的：依據線段儲存之 d1、d2 交易日期，在每次渲染時動態對齊當前 state.dates 陣列的最新索引，
+  //    徹底解決每日新增交易日（視窗資料向左滾動）後，所有歷史手繪線、水平支撐壓力線與 0.618 支撐線向左偏移的問題。
+  // 2. 防呆防錯原因：若歷史日期 d1/d2 已超出目前視窗範圍（state.dates 查無該日），則保留原儲存之 idx1/idx2 作為安全備援，不影響裁切邏輯。
+  function getDateIndexMap(state) {
+    if (!state || !Array.isArray(state.dates)) return {};
+    if (state._cachedDateMap && state._cachedDatesRef === state.dates && state._cachedDatesLen === state.dates.length) {
+      return state._cachedDateMap;
+    }
+    var map = {};
+    for (var i = 0; i < state.dates.length; i++) {
+      var ds = String(state.dates[i] || "").slice(0, 10);
+      if (ds) map[ds] = i;
+    }
+    state._cachedDateMap = map;
+    state._cachedDatesRef = state.dates;
+    state._cachedDatesLen = state.dates.length;
+    return map;
+  }
+
+  function resolveLineIndices(state, tl) {
+    var x1 = Number(tl.idx1);
+    var x2 = Number(tl.idx2);
+    var map = getDateIndexMap(state);
+    var d1Key = String(tl.d1 || "").slice(0, 10);
+    var d2Key = String(tl.d2 || "").slice(0, 10);
+    if (d1Key && Object.prototype.hasOwnProperty.call(map, d1Key)) {
+      x1 = map[d1Key];
+    }
+    if (d2Key && Object.prototype.hasOwnProperty.call(map, d2Key)) {
+      x2 = map[d2Key];
+    }
+    return { x1: x1, x2: x2 };
+  }
+
+  function computeFib618Params(state, tl) {
+    var resolved = resolveLineIndices(state, tl);
+    var x1 = resolved.x1, y1 = Number(tl.y1);
+    var x2 = resolved.x2, y2 = Number(tl.y2);
     if (isNaN(x1) || isNaN(y1) || isNaN(x2) || isNaN(y2)) return null;
     if (Math.abs(y2 - y1) < 1e-9) return null;
     var highP = Math.max(y1, y2);
@@ -149,13 +185,7 @@
   // 2. 防呆防錯原因：修正先前僅判斷 Array.isArray(tr.text) 導致字串型 tr.text 整條軌跡被跳過的問題。
   function extractSwingTurnPoints(ctx) {
     var elTop = ctx.elTop, state = ctx.state;
-    var dateToIdx = {};
-    if (Array.isArray(state.dates)) {
-      for (var d = 0; d < state.dates.length; d++) {
-        var ds = String(state.dates[d] || "").slice(0, 10);
-        if (ds) dateToIdx[ds] = d;
-      }
-    }
+    var dateToIdx = getDateIndexMap(state);
 
     function resolveIdxFromX(xVal) {
       if (typeof xVal === "number" && !isNaN(xVal)) {
@@ -369,7 +399,7 @@
     for (var f = 0; f < state.trendLines.length; f++) {
       var tl = state.trendLines[f];
       if (!isFib618Line(tl)) continue;
-      var fp = computeFib618Params(tl);
+      var fp = computeFib618Params(state, tl);
       if (!fp) continue;
       var endX = Math.max(fp.startX, lastIdx);
       var visStart = Math.max(r0, fp.startX);
@@ -400,8 +430,9 @@
   function computeClippedLineSegment(state, tl, r0, r1, yMin, yMax) {
     var srFlag = isSrLine(tl);
     var fibFlag = isFib618Line(tl);
-    var x1 = Number(tl.idx1), y1 = Number(tl.y1);
-    var x2 = (srFlag && state.totalPoints > 0) ? (state.totalPoints - 1) : Number(tl.idx2);
+    var resolved = resolveLineIndices(state, tl);
+    var x1 = resolved.x1, y1 = Number(tl.y1);
+    var x2 = (srFlag && state.totalPoints > 0) ? (state.totalPoints - 1) : resolved.x2;
     var y2 = srFlag ? y1 : Number(tl.y2);
     if (isNaN(x1) || isNaN(x2)) return null;
 
@@ -414,7 +445,7 @@
     }
 
     if (fibFlag) {
-      var fp = computeFib618Params(tl);
+      var fp = computeFib618Params(state, tl);
       if (!fp) return null;
       if (fp.fibY < yMin - 1e-9 || fp.fibY > yMax + 1e-9) return null;
       var fibEndX = (state.totalPoints > 0) ? Math.max(fp.startX, state.totalPoints - 1) : Math.max(x1, x2);
@@ -459,9 +490,9 @@
     return { pA: pts[0], pB: pts[pts.length - 1] };
   }
 
-  // 【修訂說明 2026-12-12 v202612121124】【修改目的與防呆防錯原因】：
-  // 1. 修改目的：為〔近期趨勢線〕著色：最近第 1、2 個頭/底射線渲染為紫色（#9333ea），最近第 2、3 個頭/底射線渲染為黃色（#eab308），端點圓點同步著色。
-  // 2. 防呆防錯原因：將點擊選取高亮顏色調整為亮青色（#06b6d4），避免選取黃色近期趨勢線時發生同色混淆。
+  // 【修訂說明 2026-12-12 v202612121150】【修改目的與防呆防錯原因】：
+  // 1. 修改目的：端點圓點同步採用 resolveLineIndices(state, tl) 還原之最新日期索引，確保圓點與線段本體永遠精準鎖定在原交易日 K 棒上。
+  // 2. 防呆防錯原因：避免新增交易日後線段本體已對齊日期、起終點圓點卻仍留在舊 idx1/idx2 造成視覺錯位。
   function buildLineShapes(state, r0, r1, pRange) {
     var shapes = [];
     var yMin = Number(pRange[0]), yMax = Number(pRange[1]);
@@ -475,6 +506,7 @@
       var seg = computeClippedLineSegment(state, tl, r0, r1, yMin, yMax);
       if (!seg) continue;
 
+      var resolved = resolveLineIndices(state, tl);
       var isSel = (state.selectedLineId && tl.id === state.selectedLineId);
       var baseCol = srFlag ? "#2563eb" : (fibFlag ? "#7c3aed" : (recPurpleFlag ? "#9333ea" : (recYellowFlag ? "#eab308" : "#0f172a")));
       var lineCol = isSel ? "#06b6d4" : baseCol;
@@ -494,7 +526,7 @@
 
       var spanX = Math.max(0.18, (r1 - r0) * 0.008);
       var spanY = Math.max(0.05, (yMax - yMin) * 0.015);
-      var anchorPts = srFlag ? [{ ix: tl.idx1, iy: tl.y1 }] : [{ ix: tl.idx1, iy: tl.y1 }, { ix: tl.idx2, iy: tl.y2 }];
+      var anchorPts = srFlag ? [{ ix: resolved.x1, iy: tl.y1 }] : [{ ix: resolved.x1, iy: tl.y1 }, { ix: resolved.x2, iy: tl.y2 }];
       anchorPts.forEach(function(pt) {
         if (pt.ix >= r0 && pt.ix <= r1) {
           shapes.push({
@@ -580,7 +612,7 @@
         var srLabel = (tl.kind === "high") ? "水平壓力線（最高價）" : "水平支撐線（最低價）";
         ctx.modalDescEl.innerHTML = "確定要刪除自「<b>" + tl.d1 + "</b> (" + fmtNum(tl.y1) + ")」起算至最近交易日之" + srLabel + "嗎？";
       } else if (fibFlag) {
-        var fp = computeFib618Params(tl);
+        var fp = computeFib618Params(state, tl);
         var fibValTxt = fp ? fmtNum(fp.fibY) : "-";
         var hValTxt = fp ? fmtNum(fp.highP) : fmtNum(tl.y1);
         var lValTxt = fp ? fmtNum(fp.lowP) : fmtNum(tl.y2);
