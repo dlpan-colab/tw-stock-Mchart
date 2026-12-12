@@ -1,8 +1,8 @@
-/* mchart_top_component/lines_engine.js | 版本: v202612121345 */
+/* mchart_top_component/lines_engine.js | 版本: v202612122037 */
 (function() {
   "use strict";
 
-  var LINES_ENGINE_VERSION = "202612121345";
+  var LINES_ENGINE_VERSION = "202612122037";
 
   // 同時檢查 lineType === "sr" 或 id 以 "sr_" 開頭，確保後端序列化白名單濾除自訂欄位後仍 100% 識別為水平支撐壓力線
   function isSrLine(tl) {
@@ -29,18 +29,20 @@
     return String(tl.id || "").indexOf("recent_tl_yellow_") === 0;
   }
 
-  function isRecentTrendLine(tl) {
-    if (!tl) return false;
-    var idStr = String(tl.id || "");
-    return (idStr.indexOf("recent_tl_") === 0) || (idStr.indexOf("auto_tl_") === 0);
-  }
-
-  // 【修訂說明 2026-12-12 v202612121337】【修改目的與防呆防錯原因】：
-  // 1. 修改目的：識別〔中期趨勢線〕（id 以 "mid_tl_" 開頭之深靛藍色 #3730a3 虛線趨勢射線）。
-  // 2. 防呆防錯原因：透過 id 前綴編碼類型，確保雲端 trend_lines.json 白名單過濾自訂欄位後仍可跨裝置精準還原深靛藍色虛線，且與人工黑色趨勢線、近期黃/紫色趨勢線完全隔離。
+  // 【修訂說明 2026-12-12 v202612122037】【修改目的與防呆防錯原因】：
+  // 1. 修改目的：讓〔中期趨勢線〕以 "recent_tl_mid_" 前綴通過後端 Python trend_lines.json 雲端白名單（同時相容舊版 "mid_tl_"），確保重新開機與跨裝置可永久還原。
+  // 2. 防呆防錯原因：isRecentTrendLine 明確排除 "recent_tl_mid_"，確保〔近期趨勢線〕與〔中期趨勢線〕完全獨立，重新產生或取消其中一類時絕不互相影響。
   function isMidTrendLine(tl) {
     if (!tl) return false;
-    return String(tl.id || "").indexOf("mid_tl_") === 0;
+    var idStr = String(tl.id || "");
+    return (idStr.indexOf("recent_tl_mid_") === 0) || (idStr.indexOf("mid_tl_") === 0);
+  }
+
+  function isRecentTrendLine(tl) {
+    if (!tl) return false;
+    if (isMidTrendLine(tl)) return false;
+    var idStr = String(tl.id || "");
+    return (idStr.indexOf("recent_tl_") === 0) || (idStr.indexOf("auto_tl_") === 0);
   }
 
   // 【修訂說明 2026-12-12 v202612121150】【修改目的與防呆防錯原因】：
@@ -97,6 +99,10 @@
     if (!Array.isArray(list)) return [];
     return list.map(function(item) {
       var copy = Object.assign({}, item);
+      var idStr = String(copy.id || "");
+      if (idStr.indexOf("mid_tl_") === 0) {
+        copy.id = "recent_tl_mid_" + idStr.slice("mid_tl_".length);
+      }
       if (isSrLine(copy)) copy.lineType = "sr";
       else if (isFib618Line(copy)) copy.lineType = "fib618";
       return copy;
