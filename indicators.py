@@ -1,7 +1,10 @@
 """
-indicators.py - 技術指標與籌碼計算模組 
-(新增 20/120/240/1200 日乖離率、大盤加權^TWII與櫃買^TWOII融資金額(億)與融資/融券維持率、八大官股每日買賣超(億)、個股與指數一致化全期間及近60日滾動視窗預估融資/融券維持率計算及以集保最新週真實總股數扣除近15週1000張以上大於0最小持股比例之實際流通張數週轉率與1%約當張數輸出版)
-版本: 202611272130
+indicators.py - 技術指標與籌碼計算模組
+(新增 20/120/240/1200 日乖離率、大盤加權^TWII與櫃買^TWOII融資金額(億)與融資/融券維持率、
+八大官股每日買賣超(億)、個股與指數一致化全期間及近60日滾動視窗預估融資/融券維持率計算、
+以集保最新週真實總股數扣除近15週1000張以上大於0最小持股比例之實際流通張數週轉率與1%約當張數輸出，
+以及依 T+2 交割實務修訂大戶持股比例週區間對齊版)
+版本: 202612190736
 """
 
 import os
@@ -10,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 MODULE_NAME = "indicators"
-MODULE_VERSION = "202611272130"
+MODULE_VERSION = "202612190736"
 
 HOLDING_LEVEL_MAP = {
     100: [8, 9, 10, 11, 12, 13, 14, 15],
@@ -224,7 +227,6 @@ def calculate_all_indicators(
     total_rows = len(df)
     is_head, is_bottom = [False] * total_rows, [False] * total_rows
     valid_idx = [i for i in range(total_rows) if not pd.isna(df['MA5'].iloc[i])]
-
     if len(valid_idx) >= 2:
         curr_state = bool(df['Close'].iloc[valid_idx[0]] >= df['MA5'].iloc[valid_idx[0]])
         seg_indices = [valid_idx[0]]
@@ -242,7 +244,6 @@ def calculate_all_indicators(
                     is_bottom[best_bottom] = True
                 curr_state = new_state
                 seg_indices = [idx]
-
     df['Is_Head'], df['Is_Bottom'] = is_head, is_bottom
 
     # 7. 籌碼同步與對齊
@@ -313,11 +314,11 @@ def calculate_all_indicators(
                     rows_g = conn.execute(
                         "SELECT trade_date, SUM(total_wan) FROM gov_index_stock_daily GROUP BY trade_date"
                     ).fetchall()
-                gov_day_yi_map = {
-                    str(r[0])[:10]: round(float(r[1] or 0.0) / 10000.0, 4)
-                    for r in rows_g if r and r[0]
-                }
-                df['Gov8_Net'] = [gov_day_yi_map.get(d, 0.0) for d in trade_date_strs]
+                    gov_day_yi_map = {
+                        str(r[0])[:10]: round(float(r[1] or 0.0) / 10000.0, 4)
+                        for r in rows_g if r and r[0]
+                    }
+                    df['Gov8_Net'] = [gov_day_yi_map.get(d, 0.0) for d in trade_date_strs]
         except Exception:
             pass
 
@@ -333,6 +334,7 @@ def calculate_all_indicators(
     df['Margin_Maint_60D_Pct'] = np.nan
     df['Short_Maint_Pct'] = np.nan
     df['Short_Maint_60D_Pct'] = np.nan
+
     if not margin_df.empty:
         margin_df['str_date'] = pd.to_datetime(margin_df['date']).dt.strftime('%Y-%m-%d')
         ms_map = margin_df.drop_duplicates(subset=['str_date']).set_index('str_date')
@@ -354,40 +356,47 @@ def calculate_all_indicators(
             ]
         df['Short_Margin_Ratio'] = (df['Short_Bal'] / df['Margin_Bal'].replace(0, np.nan)) * 100.0
 
-    # 【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
-    # 1. 修改目的：將大盤加權指數（^TWII）、櫃買指數（^TWOII）與個股／ETF 全面統一為相同的「資券淨增減加權滾動成本法」，
-    #    且融資與融券皆同步區分「長期估算維持率（全期間）」與「季維持率（近 60 個交易日滾動視窗）」：
-    #    - 長期估算融資維持率（Margin_Maint_Pct，基準 166.67%）
-    #    - 季融資維持率（Margin_Maint_60D_Pct，基準 166.67%）
-    #    - 長期估算融券維持率（Short_Maint_Pct，基準 190.0%）
-    #    - 季融券維持率（Short_Maint_60D_Pct，基準 190.0%）
-    # 2. 防呆防錯原因：櫃買指數（^TWOII）依已驗證資料源規範無融資總張數（Margin_Bal 恆為 0），優先採用融資金額（Margin_Money_Bal / Margin_Money_Diff）進行滾動成本計算；
-    #    加權指數（^TWII）若融資金額欄位有值亦優先採用融資金額，無金額時自動退回融資張數計算。
-    closes_arr = [float(x) if pd.notna(x) else 0.0 for x in df['Close']]
-    s_bals_arr = [float(x) if pd.notna(x) else 0.0 for x in df['Short_Bal']]
-    s_diffs_arr = [float(x) if pd.notna(x) else 0.0 for x in df['Short_Diff']]
-
-    if code_upper in ("^TWII", "^TWOII"):
-        has_money = any(float(x) > 0 for x in df['Margin_Money_Bal'] if pd.notna(x))
-        if has_money:
-            m_bals_arr = [float(x) if pd.notna(x) else 0.0 for x in df['Margin_Money_Bal']]
-            m_diffs_arr = [float(x) if pd.notna(x) else 0.0 for x in df['Margin_Money_Diff']]
-        else:
+        # 【修訂說明 2026-11-27】【修改目的與防呆防錯原因】：
+        # 1. 修改目的：將大盤加權指數（^TWII）、櫃買指數（^TWOII）與個股／ETF 全面統一為相同的「資券淨增減加權滾動成本法」，
+        #    且融資與融券皆同步區分「長期估算維持率（全期間）」與「季維持率（近 60 個交易日滾動視窗）」：
+        #    - 長期估算融資維持率（Margin_Maint_Pct，基準 166.67%）
+        #    - 季融資維持率（Margin_Maint_60D_Pct，基準 166.67%）
+        #    - 長期估算融券維持率（Short_Maint_Pct，基準 190.0%）
+        #    - 季融券維持率（Short_Maint_60D_Pct，基準 190.0%）
+        # 2. 防呆防錯原因：櫃買指數（^TWOII）依已驗證資料源規範無融資總張數（Margin_Bal 恆為 0），優先採用融資金額（Margin_Money_Bal / Margin_Money_Diff）進行滾動成本計算；
+        #    加權指數（^TWII）若融資金額欄位有值亦優先採用融資金額，無金額時自動退回融資張數計算。
+        closes_arr = [float(x) if pd.notna(x) else 0.0 for x in df['Close']]
+        s_bals_arr = [float(x) if pd.notna(x) else 0.0 for x in df['Short_Bal']]
+        s_diffs_arr = [float(x) if pd.notna(x) else 0.0 for x in df['Short_Diff']]
+        if code_upper in ("^TWII", "^TWOII"):
+            has_money = any(float(x) > 0 for x in df['Margin_Money_Bal'] if pd.notna(x))
+            if has_money:
+                m_bals_arr = [float(x) if pd.notna(x) else 0.0 for x in df['Margin_Money_Bal']]
+                m_diffs_arr = [float(x) if pd.notna(x) else 0.0 for x in df['Margin_Money_Diff']]
+            else:
+                m_bals_arr = [float(x) if pd.notna(x) else 0.0 for x in df['Margin_Bal']]
+                m_diffs_arr = [float(x) if pd.notna(x) else 0.0 for x in df['Margin_Diff']]
+            df['Margin_Maint_Pct'] = _calc_rolling_long_maint(closes_arr, m_bals_arr, m_diffs_arr, maint_base=166.67)
+            df['Margin_Maint_60D_Pct'] = _calc_rolling_60d_maint(closes_arr, m_bals_arr, m_diffs_arr, maint_base=166.67, window_days=60)
+            df['Short_Maint_Pct'] = _calc_rolling_short_maint(closes_arr, s_bals_arr, s_diffs_arr, maint_base=190.0)
+            df['Short_Maint_60D_Pct'] = _calc_rolling_60d_short_maint(closes_arr, s_bals_arr, s_diffs_arr, maint_base=190.0, window_days=60)
+        elif not code_upper.startswith("^"):
             m_bals_arr = [float(x) if pd.notna(x) else 0.0 for x in df['Margin_Bal']]
             m_diffs_arr = [float(x) if pd.notna(x) else 0.0 for x in df['Margin_Diff']]
-        df['Margin_Maint_Pct'] = _calc_rolling_long_maint(closes_arr, m_bals_arr, m_diffs_arr, maint_base=166.67)
-        df['Margin_Maint_60D_Pct'] = _calc_rolling_60d_maint(closes_arr, m_bals_arr, m_diffs_arr, maint_base=166.67, window_days=60)
-        df['Short_Maint_Pct'] = _calc_rolling_short_maint(closes_arr, s_bals_arr, s_diffs_arr, maint_base=190.0)
-        df['Short_Maint_60D_Pct'] = _calc_rolling_60d_short_maint(closes_arr, s_bals_arr, s_diffs_arr, maint_base=190.0, window_days=60)
-    elif not code_upper.startswith("^"):
-        m_bals_arr = [float(x) if pd.notna(x) else 0.0 for x in df['Margin_Bal']]
-        m_diffs_arr = [float(x) if pd.notna(x) else 0.0 for x in df['Margin_Diff']]
-        df['Margin_Maint_Pct'] = _calc_rolling_long_maint(closes_arr, m_bals_arr, m_diffs_arr, maint_base=166.67)
-        df['Margin_Maint_60D_Pct'] = _calc_rolling_60d_maint(closes_arr, m_bals_arr, m_diffs_arr, maint_base=166.67, window_days=60)
-        df['Short_Maint_Pct'] = _calc_rolling_short_maint(closes_arr, s_bals_arr, s_diffs_arr, maint_base=190.0)
-        df['Short_Maint_60D_Pct'] = _calc_rolling_60d_short_maint(closes_arr, s_bals_arr, s_diffs_arr, maint_base=190.0, window_days=60)
+            df['Margin_Maint_Pct'] = _calc_rolling_long_maint(closes_arr, m_bals_arr, m_diffs_arr, maint_base=166.67)
+            df['Margin_Maint_60D_Pct'] = _calc_rolling_60d_maint(closes_arr, m_bals_arr, m_diffs_arr, maint_base=166.67, window_days=60)
+            df['Short_Maint_Pct'] = _calc_rolling_short_maint(closes_arr, s_bals_arr, s_diffs_arr, maint_base=190.0)
+            df['Short_Maint_60D_Pct'] = _calc_rolling_60d_short_maint(closes_arr, s_bals_arr, s_diffs_arr, maint_base=190.0, window_days=60)
 
-    # 大戶持股門檻（嚴格同週對齊，當週全交易日共用該週最新公告值）
+    # 大戶持股門檻
+    # 【修訂說明 2026-12-19】【修改目的與防呆防錯原因】：
+    # 1. 修改目的：依台股 T+2 交割制度，週六公告之當週集保大戶持股比例實際反映「上週四～本週三」已完成交割之庫存，
+    #    因此將原填補於當週首交易日～最後交易日之邏輯，改為依 df.index 交易日序列索引填補於：
+    #    「本週首交易日前 2 個交易日 max(0, first_idx - 2)（正常為上週四）」至
+    #    「本週倒數第 3 個交易日 max(0, last_idx - 2)（正常為本週三）」。
+    # 2. 防呆防錯原因：遇連假休市週嚴格依交易日序列往前推，不寫死星期幾；
+    #    且於當週交易日數不足 3 日導致 end_pos < start_pos 時跳過，避免越界覆蓋；
+    #    尚未完成交割／尚未公布之最新交易日（正常為本週四、本週五）維持 np.nan 留空，待週六更新後自動對齊填補。
     if not holding_df.empty:
         holding_df['norm_date'] = pd.to_datetime(holding_df['date']).dt.normalize()
         m1_levels = HOLDING_LEVEL_MAP.get(int(major1_thresh), [15])
@@ -402,12 +411,39 @@ def calculate_all_indicators(
             weekly_sum['iso_year'] = weekly_sum['norm_date'].dt.isocalendar().year
             weekly_sum['iso_week'] = weekly_sum['norm_date'].dt.isocalendar().week
             last_in_week = weekly_sum.groupby(['iso_year', 'iso_week']).last().reset_index()
-            return {(int(row['iso_year']), int(row['iso_week'])): float(row['percent']) for _, row in last_in_week.iterrows()}
+            return {
+                (int(row['iso_year']), int(row['iso_week'])): float(row['percent'])
+                for _, row in last_in_week.iterrows()
+            }
 
         m1_dict = calc_major_weekly_dict(m1_levels)
         m2_dict = calc_major_weekly_dict(m2_levels)
-        df['Major1_Pct'] = [m1_dict.get((int(d.isocalendar().year), int(d.isocalendar().week)), np.nan) for d in df.index]
-        df['Major2_Pct'] = [m2_dict.get((int(d.isocalendar().year), int(d.isocalendar().week)), np.nan) for d in df.index]
+
+        n_idx = len(df.index)
+        m1_arr = np.full(n_idx, np.nan, dtype=float)
+        m2_arr = np.full(n_idx, np.nan, dtype=float)
+
+        week_bounds = {}
+        for pos, dt in enumerate(df.index):
+            iso_cal = dt.isocalendar()
+            wk_key = (int(iso_cal.year), int(iso_cal.week))
+            if wk_key not in week_bounds:
+                week_bounds[wk_key] = [pos, pos]
+            else:
+                week_bounds[wk_key][1] = pos
+
+        for wk_key in sorted(week_bounds.keys()):
+            first_idx, last_idx = week_bounds[wk_key]
+            start_pos = max(0, first_idx - 2)
+            end_pos = max(0, last_idx - 2)
+            if start_pos <= end_pos:
+                if wk_key in m1_dict:
+                    m1_arr[start_pos:end_pos + 1] = m1_dict[wk_key]
+                if wk_key in m2_dict:
+                    m2_arr[start_pos:end_pos + 1] = m2_dict[wk_key]
+
+        df['Major1_Pct'] = m1_arr
+        df['Major2_Pct'] = m2_arr
     else:
         df['Major1_Pct'] = np.nan
         df['Major2_Pct'] = np.nan
@@ -436,6 +472,7 @@ def calculate_all_indicators(
 
     df['Total_Shares'] = 0.0
     df['Effective_Float_Shares'] = 0.0
+
     if resolved_shares > 0:
         total_sheets = resolved_shares / 1000.0
         min_major1000_pct = 0.0
@@ -457,6 +494,7 @@ def calculate_all_indicators(
         effective_sheets = total_sheets * (1.0 - min_major1000_pct / 100.0)
         df['Total_Shares'] = total_sheets
         df['Effective_Float_Shares'] = effective_sheets
+
         if effective_sheets > 0:
             df['Turnover_Rate'] = (df['Volume_Sheets'] / effective_sheets) * 100.0
         else:
@@ -465,4 +503,5 @@ def calculate_all_indicators(
         df['Turnover_Rate'] = 0.0
 
     return df
+
 ## EOF indicators.py
