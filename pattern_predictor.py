@@ -3,8 +3,9 @@ pattern_predictor.py - 台股技術型態預測與趨勢線輔助判定模組
 (獨立新增模組：重用主圖 df_res 之 OHLC、Volume_Sheets、MA5/20/60、Is_Head、Is_Bottom 欄位，
 並以 Python 100% 對齊 auto_trend_lines.js 之近期/中期趨勢線投影演算法，
 提供 13 種底部/轉折型態規則判定、狀態總覽表、雙下拉選單與單一型態專屬 K 線標記圖；
-修訂水平線自發生交易日起往右畫（非交易日投影價橫跨畫面）、近期趨勢線改為實線與主圖一致並降低疊線雜亂度)
-版本: 202612190927
+修訂水平線自發生交易日起往右畫（非交易日投影價橫跨畫面）、近期趨勢線改為實線與主圖一致、降低疊線雜亂度，
+並補齊「V 型反轉－成形中」分支之關鍵壓力水平線)
+版本: 202612190933
 """
 
 import numpy as np
@@ -13,7 +14,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 MODULE_NAME = "pattern_predictor"
-MODULE_VERSION = "202612190927"
+MODULE_VERSION = "202612190933"
 
 STATUS_WATCH = "🟢 觀察中／有機會"
 STATUS_FORMING = "🟡 成形中"
@@ -238,10 +239,13 @@ def evaluate_patterns(df: pd.DataFrame, end_idx: int) -> dict:
                 [("反轉底", win10_low, "#16a085", "solid", win10_low_idx),
                  ("前波壓力", win10_high, "#2980b9", "dash", win10_high_idx)])
     elif rebound_pct >= 1.0:
+        # 【修訂說明 2026-12-19 v202612190933】【修改目的與防呆防錯原因】：
+        # 補齊「V 型反轉－成形中」分支遺漏之關鍵壓力水平線（win10_high），確保圖表與說明卡標註價位一致。
         add_pat("V 型反轉", STATUS_FORMING, win10_low, win10_high,
                 "反彈需補量", f"站上 5MA 並挑戰 {_fmt(win10_high)}", f"破 {_fmt(win10_low)}",
                 f"自低點 {_fmt(win10_low)} 小幅反彈 {rebound_pct:.1f}%，尚待長紅與放量確認。",
-                [("觀察低點", win10_low, "#e67e22", "dot", win10_low_idx)])
+                [("觀察低點", win10_low, "#e67e22", "dot", win10_low_idx),
+                 ("關鍵壓力", win10_high, "#2980b9", "dash", win10_high_idx)])
     else:
         add_pat("V 型反轉", STATUS_NONE, win10_low, win10_high,
                 "急彈需放量", "急跌後長紅急拉", f"破 {_fmt(win10_low)}", "目前尚未見明顯急彈V轉動能。")
