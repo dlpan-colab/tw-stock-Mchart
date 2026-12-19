@@ -3,9 +3,9 @@ pattern_predictor.py - 台股技術型態預測與趨勢線輔助判定模組
 (獨立新增模組：重用主圖 df_res 之 OHLC、Volume_Sheets、MA5/20/60、Is_Head、Is_Bottom 欄位，
 並以 Python 100% 對齊 auto_trend_lines.js 之近期/中期趨勢線投影演算法，
 提供 13 種底部/轉折型態規則判定、狀態總覽表、雙下拉選單與單一型態專屬 K 線標記圖；
-修訂水平線自發生交易日起往右畫（非交易日投影價橫跨畫面）、近期趨勢線改為實線與主圖一致、降低疊線雜亂度，
-並補齊「V 型反轉－成形中」分支之關鍵壓力水平線)
-版本: 202612190933
+修訂水平線自發生交易日起往右畫（非交易日投影價橫跨畫面）、近期趨勢線改為實線與主圖一致、降低疊線雜亂度、
+補齊「V 型反轉－成形中」分支之關鍵壓力水平線，並統一所有型態壓力線文字兩列置右於線上方、底部支撐線文字兩列置右於線下方)
+版本: 202612190940
 """
 
 import numpy as np
@@ -14,7 +14,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 MODULE_NAME = "pattern_predictor"
-MODULE_VERSION = "202612190933"
+MODULE_VERSION = "202612190940"
 
 STATUS_WATCH = "🟢 觀察中／有機會"
 STATUS_FORMING = "🟡 成形中"
@@ -107,6 +107,12 @@ def _fmt(v) -> str:
     if v is None or (isinstance(v, float) and np.isnan(v)):
         return "-"
     return f"{float(v):,.2f}"
+
+
+def _is_resistance_label(lbl: str) -> bool:
+    """判斷水平線標籤是否屬壓力／頸線類（True→置於線上方；False→置於線下方）"""
+    res_keys = ("壓力", "頸線", "箱頂", "碗口", "上緣", "缺口", "待收復", "目標")
+    return any(k in str(lbl) for k in res_keys)
 
 
 def evaluate_patterns(df: pd.DataFrame, end_idx: int) -> dict:
@@ -278,7 +284,7 @@ def evaluate_patterns(df: pd.DataFrame, end_idx: int) -> dict:
                     "突破帶量、回測趨勢線量縮", f"站穩當日線位 {_fmt(tl['proj_today'])}（明日預估 {_fmt(tl['proj_next'])}）",
                     f"有效跌回線下 {_fmt(tl['proj_today'])}",
                     f"收盤 {_fmt(close_now)} 已站上「{tl['name']}」當日價位 {_fmt(tl['proj_today'])}。",
-                    [("趨勢線當日價", tl["proj_today"], "#8e44ad", "dash", None)],
+                    [("趨勢線當日壓力", tl["proj_today"], "#8e44ad", "dash", None)],
                     use_tlines=True, tline_names=[tl["name"]])
         else:
             gap_pct = (tl["proj_today"] - close_now) / max(close_now, 1e-6) * 100
@@ -438,10 +444,9 @@ def evaluate_patterns(df: pd.DataFrame, end_idx: int) -> dict:
 def _build_single_pattern_chart(df: pd.DataFrame, end_idx: int, pattern: dict, tlines: list, disp_days: int = 45):
     """
     繪製單一型態專屬簡明 K 線圖：
-    【修訂說明 2026-12-19 v202612190927】【修改目的與防呆防錯原因】：
-    1. 有明確交易日起點（start_idx != None）之水平線：自該日起（若超出視窗左緣則裁齊視窗左緣）往右畫至最新交易日，文字標註於右側。
-    2. 無單一交易日起點（start_idx == None）之投影價：以 add_hline 橫跨整個畫面。
-    3. 若型態使用趨勢線，僅繪製 pattern['tline_names'] 指定之關鍵線（若未指定則全繪），且近期趨勢線已統一為 solid 實線與主圖一致。
+    【修訂說明 2026-12-19 v202612190940】【修改目的與防呆防錯原因】：
+    1. 統一所有型態水平線文字標註改為兩列置右（f"{lbl}<br>{_fmt(val_f)}"，xanchor="right"，align="right"）。
+    2. 壓力線／頸線文字置於線上方（yanchor="bottom"）；底部／支撐線文字置於線下方（yanchor="top"），避免壓擋 K 線。
     """
     start_idx = max(0, end_idx - max(disp_days, 30) + 1)
     sub = df.iloc[start_idx: end_idx + 1]
@@ -468,13 +473,25 @@ def _build_single_pattern_chart(df: pd.DataFrame, end_idx: int, pattern: dict, t
             continue
 
         val_f = float(val)
+        is_res = _is_resistance_label(lbl)
+        y_anchor = "bottom" if is_res else "top"
+        y_shift = 3 if is_res else -3
+        label_html = f"{lbl}<br>{_fmt(val_f)}"
+
         if hl_start_idx is None:
-            # 非交易日投影預判價：橫跨畫面
-            fig.add_hline(
-                y=val_f, line_color=color, line_dash=dash, line_width=1.6,
-                annotation_text=f"{lbl}: {_fmt(val_f)}",
-                annotation_position="top left",
-                annotation_font_size=11, annotation_font_color=color,
+            # 非交易日投影預判價：橫跨畫面，文字兩列置右並依壓力/支撐置於線上或線下
+            fig.add_hline(y=val_f, line_color=color, line_dash=dash, line_width=1.6)
+            fig.add_annotation(
+                x=all_dates[end_idx],
+                y=val_f,
+                text=label_html,
+                showarrow=False,
+                xanchor="right",
+                yanchor=y_anchor,
+                yshift=y_shift,
+                align="right",
+                font=dict(size=11, color=color),
+                bgcolor="rgba(255,255,255,0.78)",
             )
         else:
             # 有明確交易日起點：自該交易日（裁齊視窗左緣）往右畫至最新交易日
@@ -492,12 +509,14 @@ def _build_single_pattern_chart(df: pd.DataFrame, end_idx: int, pattern: dict, t
             fig.add_annotation(
                 x=all_dates[end_idx],
                 y=val_f,
-                text=f"{lbl}: {_fmt(val_f)}",
+                text=label_html,
                 showarrow=False,
                 xanchor="right",
-                yanchor="bottom",
+                yanchor=y_anchor,
+                yshift=y_shift,
+                align="right",
                 font=dict(size=11, color=color),
-                bgcolor="rgba(255,255,255,0.75)",
+                bgcolor="rgba(255,255,255,0.78)",
             )
 
     # 趨勢線（降噪：僅繪製指定之關鍵趨勢線，實線 solid 與主圖一致）
@@ -519,8 +538,8 @@ def _build_single_pattern_chart(df: pd.DataFrame, end_idx: int, pattern: dict, t
                 ))
 
     fig.update_layout(
-        height=320,
-        margin=dict(l=52, r=12, t=26, b=28),
+        height=340,
+        margin=dict(l=52, r=18, t=30, b=36),
         xaxis=dict(type="category", rangeslider=dict(visible=False), nticks=8),
         yaxis=dict(fixedrange=False),
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0, font=dict(size=10)),
