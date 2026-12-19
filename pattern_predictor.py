@@ -2,8 +2,9 @@
 pattern_predictor.py - 台股技術型態預測與趨勢線輔助判定模組
 (獨立新增模組：重用主圖 df_res 之 OHLC、Volume_Sheets、MA5/20/60、Is_Head、Is_Bottom 欄位，
 並以 Python 100% 對齊 auto_trend_lines.js 之近期/中期趨勢線投影演算法，
-提供 13 種底部/轉折型態規則判定、狀態總覽表、雙下拉選單與單一型態專屬 K 線標記圖)
-版本: 202612190845
+提供 13 種底部/轉折型態規則判定、狀態總覽表、雙下拉選單與單一型態專屬 K 線標記圖；
+修正雙下拉式選單遭 app.py 全域 CSS 壓扁左欄導致錯位問題，改用專屬錨點獨立成列對齊)
+版本: 202612190902
 """
 
 import numpy as np
@@ -12,7 +13,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 MODULE_NAME = "pattern_predictor"
-MODULE_VERSION = "202612190845"
+MODULE_VERSION = "202612190902"
 
 STATUS_WATCH = "🟢 觀察中／有機會"
 STATUS_FORMING = "🟡 成形中"
@@ -372,7 +373,7 @@ def evaluate_patterns(df: pd.DataFrame, end_idx: int) -> dict:
         gap_top = float(sub["Low"].iloc[up_gap_idx])
         add_pat("島狀反轉", STATUS_WATCH, island_low, gap_top,
                 "向上跳空缺口帶量", f"守穩缺口下緣 {_fmt(float(sub['High'].iloc[up_gap_idx - 1]))}",
-                f"完全回補向上缺口",
+                "完全回補向上缺口",
                 f"偵測到下跌缺口（idx {dn_gap_idx}）後出現向上反向跳空缺口（idx {up_gap_idx}）。",
                 [("孤島低點", island_low, "#16a085", "dot"), ("向上缺口", gap_top, "#e67e22", "solid")])
     else:
@@ -453,16 +454,34 @@ def render_pattern_prediction_tab(df_res: pd.DataFrame, end_idx: int, pure_ticke
         })
     st.dataframe(pd.DataFrame(tbl_rows), use_container_width=True, hide_index=True)
 
-    # 2. 中間：雙下拉式選單（可能／觀察中 vs 已排除／破壞）
+    # 2. 中間：雙下拉式選單
+    # 【修訂說明 2026-12-19 v202612190902】【修改目的與防呆防錯原因】：
+    # 1. 修改目的：改用上下各一列獨立寬版配置（不依賴 st.columns(2)），徹底避開 app.py 中
+    #    `.stock-nav-4col-anchor` 全域 CSS 對 `stHorizontalBlock > stColumn:nth-child(1)` 套用 `64px` 寬度之誤傷，
+    #    讓每個下拉選單與其標題清楚上下成對、絕不錯位。
+    # 2. 防呆防錯原因：加上 `.pat-sel-wrap` 專屬樣式區塊確保 `stSelectbox` 滿寬顯示，不影響既有頁首四鍵同列排版。
     pos_list = [p for p in patterns if p["status"] in (STATUS_WATCH, STATUS_FORMING)]
     neg_list = [p for p in patterns if p["status"] == STATUS_EXCLUDED]
     all_names = [p["name"] for p in patterns]
 
-    c1, c2 = st.columns(2)
-    with c1:
+    st.markdown(
+        """
+        <style>
+        div[data-testid="stVerticalBlock"]:has(.pat-sel-wrap) [data-testid="stSelectbox"],
+        div[data-testid="stVerticalBlock"]:has(.pat-sel-wrap) div[data-baseweb="select"] {
+            width: 100% !important;
+            max-width: 100% !important;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    with st.container():
+        st.markdown("<div class='pat-sel-wrap'></div>", unsafe_allow_html=True)
         pos_opts = ["(請選擇)"] + [p["name"] for p in pos_list]
         sel_pos = st.selectbox("🟢/🟡 可能／觀察中型態", options=pos_opts, key=f"pat_sel_pos_{chart_id}")
-    with c2:
+
         neg_opts = ["(請選擇)"] + [p["name"] for p in neg_list]
         sel_neg = st.selectbox("🔴 已排除／破壞型態", options=neg_opts, key=f"pat_sel_neg_{chart_id}")
 
