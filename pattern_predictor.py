@@ -4,9 +4,10 @@ pattern_predictor.py - 台股技術型態預測與趨勢線輔助判定模組
 並以 Python 100% 對齊 auto_trend_lines.js 之近期/中期趨勢線投影演算法，
 提供 13 種底部/轉折型態規則判定、狀態總覽表、雙下拉選單與單一型態專屬 K 線標記圖；
 修訂水平線自發生交易日起往右畫（非交易日投影價橫跨畫面）、近期趨勢線改為實線與主圖一致、降低疊線雜亂度、
-補齊「V 型反轉－成形中」分支之關鍵壓力水平線、統一所有型態壓力線文字兩列置右於線上方與底部支撐線兩列置右於線下方，
-並修正「島狀反轉」：移除已被越過之下跌缺口壓力、向上缺口支撐對齊缺口下緣（前一日高點），並疊加近期壓力趨勢線)
-版本: 202612191008
+補齊「V 型反轉－成形中」分支之關鍵壓力水平線、統一所有型態壓力線文字兩列置右於線上方與底部支撐線兩列置右於線下方、
+修正「島狀反轉」缺口壓力與支撐，並優化「下降趨勢線突破」：已站穩 3 日以上時，原線改列未來回落支撐參考，
+防守底與關鍵壓力改取目前預測之最近支撐線與上方壓力線投影價)
+版本: 202612191125
 """
 
 import numpy as np
@@ -15,7 +16,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 MODULE_NAME = "pattern_predictor"
-MODULE_VERSION = "202612191008"
+MODULE_VERSION = "202612191125"
 
 STATUS_WATCH = "🟢 觀察中／有機會"
 STATUS_FORMING = "🟡 成形中"
@@ -280,17 +281,61 @@ def evaluate_patterns(df: pd.DataFrame, end_idx: int) -> dict:
     else:
         add_pat("N 字反轉", STATUS_NONE, None, None, "過高帶量", "低點墊高再過高", "破前低", "轉折點不足。")
 
-    # 6. 下降趨勢線突破（非交易日投影價，傳入 start_idx=None 橫跨畫面；僅繪製判定用之該 1 條趨勢線降噪）
+    # 6. 下降趨勢線突破
+    # 【修訂說明 2026-12-19 v202612191125】【修改目的與防呆防錯原因】：
+    # 若已連續 3 日收盤皆站上舊下降壓力線，原線已轉為未來回落之支撐參考；
+    # 此時改預測目前上方最近的壓力線與下方最近的支撐線投影價，避免將舊壓力誤顯示為當前壓力。
     down_tl = [t for t in tlines if t["kind"] == "high" and t["slope"] < 0 and t["proj_today"] is not None]
     if down_tl:
         tl = down_tl[0]
         if close_now > tl["proj_today"]:
-            add_pat("下降趨勢線突破", STATUS_WATCH, tl["proj_today"], tl["proj_next"],
-                    "突破帶量、回測趨勢線量縮", f"站穩當日線位 {_fmt(tl['proj_today'])}（明日預估 {_fmt(tl['proj_next'])}）",
-                    f"有效跌回線下 {_fmt(tl['proj_today'])}",
-                    f"收盤 {_fmt(close_now)} 已站上「{tl['name']}」當日價位 {_fmt(tl['proj_today'])}。",
-                    [("趨勢線當日壓力", tl["proj_today"], "#8e44ad", "dash", None)],
-                    use_tlines=True, tline_names=[tl["name"]])
+            # 檢查近 3 日收盤是否皆站上該條下降趨勢線
+            above_3d = False
+            if n >= 3:
+                checks = []
+                for k in range(1, 4):
+                    idx_k = end_idx - (k - 1)
+                    proj_k, _ = _calc_trend_line_proj(tl["p1"], tl["p2"], idx_k)
+                    c_k = float(sub["Close"].iloc[-k])
+                    checks.append(proj_k is not None and c_k > proj_k)
+                above_3d = all(checks)
+
+            if above_3d:
+                sup_cands = [t for t in tlines if t["kind"] == "low" and t["proj_today"] is not None and t["proj_today"] <= close_now]
+                sup_cands.sort(key=lambda t: t["proj_today"], reverse=True)
+                res_cands = [t for t in tlines if t["kind"] == "high" and t["proj_today"] is not None and t["proj_today"] > close_now]
+                res_cands.sort(key=lambda t: t["proj_today"])
+
+                cur_sup = sup_cands[0] if sup_cands else None
+                cur_res = res_cands[0] if res_cands else None
+                def_val = cur_sup["proj_today"] if cur_sup else tl["proj_today"]
+                neck_val = cur_res["proj_today"] if cur_res else None
+                show_tlines = [tl["name"]]
+                hl_list = [("原下降線支撐", tl["proj_today"], "#64748b", "dot", None)]
+                if cur_sup:
+                    show_tlines.append(cur_sup["name"])
+                    hl_list.append((f"{cur_sup['name']}支撐", cur_sup["proj_today"], "#16a085", "dash", None))
+                if cur_res:
+                    show_tlines.append(cur_res["name"])
+                    hl_list.append((f"{cur_res['name']}壓力", cur_res["proj_today"], "#8e44ad", "dash", None))
+
+                add_pat(
+                    "下降趨勢線突破", STATUS_WATCH, def_val, neck_val,
+                    "上攻放量、回測支撐量縮",
+                    f"挑戰上方壓力 {_fmt(neck_val)}" if neck_val else "續沿上升支撐走揚",
+                    f"跌破支撐 {_fmt(def_val)}（回測原下降線 {_fmt(tl['proj_today'])}）",
+                    f"已站穩「{tl['name']}」{_fmt(tl['proj_today'])} 逾 3 日（轉回落支撐），目前改觀察"
+                    + (f"支撐 {_fmt(def_val)}" if cur_sup else "")
+                    + (f" 與壓力 {_fmt(neck_val)}" if cur_res else "") + "。",
+                    hl_list, use_tlines=True, tline_names=show_tlines
+                )
+            else:
+                add_pat("下降趨勢線突破", STATUS_WATCH, tl["proj_today"], tl["proj_next"],
+                        "突破帶量、回測趨勢線量縮", f"站穩當日線位 {_fmt(tl['proj_today'])}（明日預估 {_fmt(tl['proj_next'])}）",
+                        f"有效跌回線下 {_fmt(tl['proj_today'])}",
+                        f"收盤 {_fmt(close_now)} 已站上「{tl['name']}」當日價位 {_fmt(tl['proj_today'])}（未滿 3 日）。",
+                        [("原下降線支撐", tl["proj_today"], "#8e44ad", "dash", None)],
+                        use_tlines=True, tline_names=[tl["name"]])
         else:
             gap_pct = (tl["proj_today"] - close_now) / max(close_now, 1e-6) * 100
             add_pat("下降趨勢線突破", STATUS_FORMING, None, tl["proj_today"],
