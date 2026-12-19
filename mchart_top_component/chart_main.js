@@ -1,8 +1,8 @@
-/* mchart_top_component/chart_main.js | 版本: v202612102211 */
+/* mchart_top_component/chart_main.js | 版本: v202612190755 */
 (function() {
   "use strict";
 
-  var COMPONENT_VERSION = "202612102211";
+  var COMPONENT_VERSION = "202612190755";
 
   var PLOTLY_LOCKED_CFG = {
     displayModeBar: false,
@@ -445,9 +445,11 @@
     state.ma20s = args.ma20s || [];
     state.ma60s = args.ma60s || [];
     state.turnovers = args.turnovers || [];
+
     var wObj = args.weather_payload || { enabled: false, items: [] };
     state.weatherEnabled = Boolean(wObj && wObj.enabled);
     state.weatherItems = (wObj && Array.isArray(wObj.items)) ? wObj.items : [];
+
     state.baseAnns = Array.isArray(pTop.layout.annotations) ? pTop.layout.annotations.slice() : [];
     state.baseShapes = Array.isArray(pTop.layout.shapes) ? pTop.layout.shapes.slice() : [];
     if (state.weatherEnabled) {
@@ -463,6 +465,7 @@
         line: { color: "rgba(148,163,184,0.95)", width: 1 }
       });
     }
+
     state.totalPoints = state.dates.length;
 
     if (window.MChartLines && typeof window.MChartLines.mergeInitialLines === "function") {
@@ -513,6 +516,18 @@
       renderInfo(initEnd);
       sendSetFrameHeight();
       scheduleBlurParentInputs();
+      // 【修訂說明 2026-12-19 v202612190755】【修改目的與防呆防錯原因】：
+      // 1. 修改目的：主圖初次渲染完成後，延遲 120ms / 350ms 主動執行 resize 並廣播 MCHART_SYNC_XRANGE，
+      //    讓下圖籌碼／指標副圖在未經手動拖曳前即與主圖完全垂直對齊。
+      // 2. 防呆防錯原因：僅在 elTop._fullLayout 存在時執行 resize，避免初始化尚未完成前報錯。
+      setTimeout(function() {
+        if (elTop && elTop._fullLayout) Plotly.Plots.resize(elTop);
+        broadcastToSiblings({ type: "MCHART_SYNC_XRANGE", r0: state.currentR0, r1: state.currentR1 });
+      }, 120);
+      setTimeout(function() {
+        if (elTop && elTop._fullLayout) Plotly.Plots.resize(elTop);
+        broadcastToSiblings({ type: "MCHART_SYNC_XRANGE", r0: state.currentR0, r1: state.currentR1 });
+      }, 350);
     });
   }
 
