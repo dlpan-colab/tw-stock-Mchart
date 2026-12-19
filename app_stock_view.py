@@ -1,14 +1,17 @@
 """
 app_stock_view.py - 主頁籤 2「📈 個股」介面渲染模組
-(自 app.py 依邏輯職責拆分，維持上下雙複合選單、共用主圖與五大子頁籤互動機制，並整合四鍵同列、獨立代號輸入框與
+(自 app.py 依邏輯職責拆分，維持上下雙複合選單、共用主圖與子頁籤互動機制，並整合四鍵同列、獨立代號輸入框與
 官方雙向元件輕量 trend_lines.json 跨裝置雲端同步及舊資料庫自動救援對齊，修正上下雙下拉選單移除 index 與 key
 並存衝突以確保點選立即切換標的並置頂，於代號輸入框旁新增「🔍 查詢」按鈕供手機點擊立即跳轉，並為「清除查詢個股紀錄」
-新增二次確認防誤觸機制；支援換股加速架構：預設完整載入分點統計 1/10/20/60 日與最近一個交易日之分點日況，點擊按鈕後才按需載入歷史關注日與近240日全分點日況)
-版本: 202612120519
+新增二次確認防誤觸機制；支援換股加速架構：預設完整載入分點統計 1/10/20/60 日與最近一個交易日之分點日況，點擊按鈕後才按需載入歷史關注日與近240日全分點日況；
+新增第 6 個獨立子頁籤「🔮 型態預測」)
+版本: 202612190848
 """
+
 import re
 import streamlit as st
 import streamlit.components.v1 as components
+
 import cloud_sync
 from storage import (
     load_stock_history,
@@ -41,9 +44,12 @@ from ftch_vix import (
     build_aligned_vix_payload,
     build_aligned_weather_payload,
 )
+# 【修訂說明 2026-12-19 v202612190848】【修改目的與防呆防錯原因】：
+# 匯入獨立新模組 pattern_predictor，提供「🔮 型態預測」頁籤渲染入口，不更動既有資料源與指標計算。
+from pattern_predictor import render_pattern_prediction_tab
 
 MODULE_NAME = "app_stock_view"
-MODULE_VERSION = "202612120519"
+MODULE_VERSION = "202612190848"
 
 
 def _apply_direct_code_query() -> bool:
@@ -96,6 +102,7 @@ def render_stock_tab(
         f"台股技術與籌碼分析 <span style='font-size:12px; color:#64748b;'>v{system_version} {status_icon}</span></div>",
         unsafe_allow_html=True,
     )
+
     history_records = load_stock_history()
     history_codes = [str(item.get("code")).strip().upper() for item in history_records if item.get("code")]
     selector_options = format_options_fn(history_records)
@@ -110,6 +117,7 @@ def render_stock_tab(
     if cur_display_label not in selector_options:
         selector_options = [cur_display_label] + selector_options
     st.session_state["top_stock_selector"] = cur_display_label
+
     index_options = [
         "主要市場指數...",
         "🇹🇼 台股加權 (^TWII)",
@@ -230,6 +238,7 @@ def render_stock_tab(
             st.session_state.confirm_clear_top_stock = False
 
     st.markdown(get_legend_html(), unsafe_allow_html=True)
+
     current_force = bool(st.session_state.force_refresh)
     active_refresh_cfg = None
     broker_force_days = 0
@@ -242,20 +251,13 @@ def render_stock_tab(
         else:
             active_refresh_cfg = {
                 "base_date": "",
-                "kline_enabled": True,
-                "kline_days": 120,
-                "foreign_enabled": True,
-                "foreign_days": 120,
-                "trust_enabled": True,
-                "trust_days": 120,
-                "dealer_enabled": True,
-                "dealer_days": 120,
-                "margin_enabled": True,
-                "margin_days": 120,
-                "holding_enabled": True,
-                "holding_weeks": 1,
-                "broker_enabled": True,
-                "broker_days": 120,
+                "kline_enabled": True, "kline_days": 120,
+                "foreign_enabled": True, "foreign_days": 120,
+                "trust_enabled": True, "trust_days": 120,
+                "dealer_enabled": True, "dealer_days": 120,
+                "margin_enabled": True, "margin_days": 120,
+                "holding_enabled": True, "holding_weeks": 1,
+                "broker_enabled": True, "broker_days": 120,
             }
         broker_base_date = str(active_refresh_cfg.get("base_date", "") or "").strip()
         if active_refresh_cfg.get("broker_enabled", True):
@@ -285,6 +287,7 @@ def render_stock_tab(
             update_stock_name_only(pure_ticker, resolved_name)
 
         chart_id = f"mchart_{abs(hash((pure_ticker, str(st.session_state.target_date_val), st.session_state.disp_days, st.session_state.period, st.session_state.m1_thresh, st.session_state.m2_thresh, st.session_state.is_mobile_mode)))}"
+
         safe_end_idx = len(df_res) - 1
         if st.session_state.target_date_val is not None:
             try:
@@ -364,9 +367,10 @@ def render_stock_tab(
                 )
                 components.html(top_html, height=actual_top_h + (78 if weather_enabled else 62), scrolling=False)
 
-        # 五大獨立子頁籤：個股指標 / 籌碼 / 分點統計 / 分點日況 / 環境指標
-        tab_tech, tab_chip, tab_broker_stats, tab_broker_daily, tab_env = st.tabs(
-            ["📊 個股指標", "💰 籌碼", "📊 分點統計", "📈 分點日況", "🌍 環境指標"]
+        # 【修訂說明 2026-12-19 v202612190848】【修改目的與防呆防錯原因】：
+        # 擴充子頁籤為 6 個，新增「🔮 型態預測」獨立頁籤，既有 5 個頁籤順序與功能 100% 保留。
+        tab_tech, tab_chip, tab_broker_stats, tab_broker_daily, tab_env, tab_pattern = st.tabs(
+            ["📊 個股指標", "💰 籌碼", "📊 分點統計", "📈 分點日況", "🌍 環境指標", "🔮 型態預測"]
         )
 
         with tab_tech:
@@ -498,6 +502,7 @@ def render_stock_tab(
                 if item_meta.get("supported", False)
                 and bool(st.session_state.get(f"env_vix_cb_{item_meta['key']}", False))
             ]
+
             with st.spinner("正在載入已勾選之全球 VIX 風險指數..."):
                 vix_payload = build_aligned_vix_payload(
                     dates_list=trade_dates_list_all,
@@ -528,6 +533,7 @@ def render_stock_tab(
                 """,
                 unsafe_allow_html=True,
             )
+
             with st.container():
                 st.markdown("<div class='env-vix-cb-wrap'></div>", unsafe_allow_html=True)
                 st.markdown(
@@ -570,6 +576,17 @@ def render_stock_tab(
                     f"- **台北每日氣候變化（`25.0330, 121.5654`）** — Open-Meteo 歷史與即時每日氣溫及雨量：[{WEATHER_SOURCE_URL}]({WEATHER_SOURCE_URL})"
                 )
                 st.markdown("\n".join(src_lines))
+
+        # 【修訂說明 2026-12-19 v202612190848】【修改目的與防呆防錯原因】：
+        # 掛載「🔮 型態預測」頁籤，直接重用主圖 df_res、safe_end_idx、pure_ticker 與 chart_id，零額外爬蟲呼叫。
+        with tab_pattern:
+            render_pattern_prediction_tab(
+                df_res=df_res,
+                end_idx=safe_end_idx,
+                pure_ticker=pure_ticker,
+                chart_id=chart_id,
+                disp_days=st.session_state.disp_days,
+            )
 
         # 底部：「目前關注目標」提示列 ＋「◀ 上一檔」＋「純下拉點選（代號 名稱）」＋「下一檔 ▶」＋ 空白緩衝區避開 [Manage app]
         st.markdown("---")
@@ -625,6 +642,7 @@ def render_stock_tab(
                     st.session_state.confirm_clear_all = False
                     st.session_state.confirm_clear_top_stock = False
                     st.rerun()
+
         st.markdown("<div style='height:54px;'></div>", unsafe_allow_html=True)
     else:
         st.warning(f"無法取得 {st.session_state.stock_id} 的股價資料，請確認代號是否正確（如 2330 或 4749）。")
