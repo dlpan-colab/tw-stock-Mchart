@@ -5,8 +5,8 @@ pattern_predictor.py - 台股技術型態預測與趨勢線輔助判定模組
 提供 13 種底部/轉折型態規則判定、狀態總覽表、雙下拉選單與單一型態專屬 K 線標記圖；
 修訂水平線自發生交易日起往右畫（非交易日投影價橫跨畫面）、近期趨勢線改為實線與主圖一致、降低疊線雜亂度、
 補齊「V 型反轉－成形中」分支之關鍵壓力水平線、統一所有型態壓力線文字兩列置右於線上方與底部支撐線兩列置右於線下方，
-並修正「島狀反轉」將向上缺口誤列為壓力之邏輯，改以下跌缺口上緣為壓力線、向上缺口歸類為支撐線)
-版本: 202612190948
+並修正「島狀反轉」：移除已被越過之下跌缺口壓力、向上缺口支撐對齊缺口下緣（前一日高點），並疊加近期壓力趨勢線)
+版本: 202612191008
 """
 
 import numpy as np
@@ -15,7 +15,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 MODULE_NAME = "pattern_predictor"
-MODULE_VERSION = "202612190948"
+MODULE_VERSION = "202612191008"
 
 STATUS_WATCH = "🟢 觀察中／有機會"
 STATUS_FORMING = "🟡 成形中"
@@ -433,18 +433,33 @@ def evaluate_patterns(df: pd.DataFrame, end_idx: int) -> dict:
         isl_sub = sub.iloc[dn_gap_idx: up_gap_idx]
         island_low = float(isl_sub["Low"].min())
         island_low_idx = int(sub.index.get_loc(isl_sub["Low"].idxmin()))
-        gap_top = float(sub["Low"].iloc[up_gap_idx])
-        # 【修訂說明 2026-12-19 v202612190948】【修改目的與防呆防錯原因】：
-        # 向上缺口已跳空越過屬支撐而非壓力；上方壓力改取「下跌缺口前一日低點」並標註為「下跌缺口壓力」。
+        # 【修訂說明 2026-12-19 v202612191008】【修改目的與防呆防錯原因】：
+        # 1. 向上缺口支撐對齊「缺口下緣（前一日最高價）」up_gap_idx - 1，與失效條件（完全回補向上缺口）一致。
+        # 2. 移除已被越過之「下跌缺口壓力」（dn_gap_res <= up_gap_top），改疊加近期壓力趨勢線（黃/紫）供評估後續反壓。
+        up_gap_support = float(sub["High"].iloc[up_gap_idx - 1])
+        up_gap_top = float(sub["Low"].iloc[up_gap_idx])
         dn_gap_res = float(sub["Low"].iloc[dn_gap_idx - 1])
-        dn_gap_res_idx = max(0, dn_gap_idx - 1)
-        add_pat("島狀反轉", STATUS_WATCH, island_low, dn_gap_res,
-                "向上跳空缺口帶量", f"守穩缺口下緣 {_fmt(float(sub['High'].iloc[up_gap_idx - 1]))}",
+        res_tl_candidates = [
+            t for t in tlines
+            if t["kind"] == "high" and t["proj_today"] is not None and t["proj_today"] > close_now
+        ]
+        res_tl_candidates.sort(key=lambda t: t["proj_today"])
+        isl_neck = res_tl_candidates[0]["proj_today"] if res_tl_candidates else (dn_gap_res if dn_gap_res > up_gap_top else None)
+
+        isl_hlines = [
+            ("孤島低點", island_low, "#16a085", "dot", island_low_idx),
+            ("向上缺口支撐", up_gap_support, "#e67e22", "solid", max(0, up_gap_idx - 1)),
+        ]
+        if dn_gap_res > up_gap_top:
+            isl_hlines.append(("下跌缺口壓力", dn_gap_res, "#2980b9", "dash", max(0, dn_gap_idx - 1)))
+
+        add_pat("島狀反轉", STATUS_WATCH, island_low, isl_neck,
+                "向上跳空缺口帶量", f"守穩缺口下緣 {_fmt(up_gap_support)}",
                 "完全回補向上缺口",
                 f"偵測到下跌缺口（idx {dn_gap_idx}）後出現向上反向跳空缺口（idx {up_gap_idx}）。",
-                [("孤島低點", island_low, "#16a085", "dot", island_low_idx),
-                 ("向上缺口支撐", gap_top, "#e67e22", "solid", up_gap_idx),
-                 ("下跌缺口壓力", dn_gap_res, "#2980b9", "dash", dn_gap_res_idx)])
+                isl_hlines,
+                use_tlines=True,
+                tline_names=["近期壓力線(黃)", "近期壓力線(紫)"])
     else:
         add_pat("島狀反轉", STATUS_NONE, None, None, "跳空帶量", "下跌缺口後反向向上跳空", "回補缺口", "近 20 日未偵測到成對跳空缺口。")
 
